@@ -17,6 +17,7 @@ type quickSearchState struct {
 	open, focus, loading            bool
 	query, platform, err, submitted string
 	rooms                           []platforms.Room
+	selected                        int
 	handle                          ui.Handle
 	cancel                          context.CancelFunc
 	generation                      int
@@ -80,6 +81,7 @@ func (a *app) openQuickSearch() {
 		a.quick.platform = allSearchSources
 		a.quick.query = ""
 		a.quick.rooms = nil
+		a.quick.selected = -1
 		a.quick.err, a.quick.submitted = "", ""
 	}
 	a.closePlayerMenus()
@@ -155,6 +157,7 @@ func (a *app) submitQuickSearch() {
 	a.quick.loading = true
 	a.quick.err = ""
 	a.quick.submitted = query
+	a.quick.selected = 0
 	selected := p
 	if a.quick.platform == allSearchSources {
 		selected = ""
@@ -240,6 +243,65 @@ func (a *app) quickSearchView(c *ui.Context) {
 			Enter: &ui.Motion{Y: -12, Scale: .965}, Exit: &ui.Motion{Y: -8, Scale: .985},
 		})
 		floatingPanel(panel, p)
+		groups := a.quickRoomGroups()
+		added := make(map[string]bool)
+		if a.page == "monitor" {
+			for _, room := range a.monitorRooms() {
+				added[roomKey(room)] = true
+			}
+		}
+		var flatRooms []platforms.Room
+		for _, group := range groups {
+			flatRooms = append(flatRooms, group.rooms...)
+		}
+		if a.quick.selected >= len(flatRooms) {
+			a.quick.selected = len(flatRooms) - 1
+		}
+		openSelected := func(side bool) bool {
+			if a.quick.selected < 0 || a.quick.selected >= len(flatRooms) {
+				return false
+			}
+			room := flatRooms[a.quick.selected]
+			if a.page == "monitor" {
+				if added[roomKey(room)] {
+					return false
+				}
+				a.addMonitorRoom(room)
+				a.quick.focus = true
+				return true
+			}
+			if side && a.canAddSideRoom(room) {
+				a.closeQuickSearch()
+				a.openSideRoom(c, room)
+				return true
+			}
+			a.closeQuickSearch()
+			a.playRoom(room)
+			return true
+		}
+		c.OnShortcut(0, ui.KeyDown, func() {
+			if len(flatRooms) == 0 {
+				return
+			}
+			if a.quick.selected < 0 {
+				a.quick.selected = 0
+			} else {
+				a.quick.selected = (a.quick.selected + 1) % len(flatRooms)
+			}
+		})
+		c.OnShortcut(0, ui.KeyUp, func() {
+			if len(flatRooms) == 0 {
+				return
+			}
+			if a.quick.selected <= 0 {
+				a.quick.selected = len(flatRooms) - 1
+			} else {
+				a.quick.selected--
+			}
+		})
+		c.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
+			openSelected(true)
+		})
 		ui.Column(c).Gap(13).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconSearch).Size(18, 18).TextColor(p.muted)
@@ -248,8 +310,15 @@ func (a *app) quickSearchView(c *ui.Context) {
 					a.quick.handle.Focus(c)
 					a.quick.focus = false
 				}
+				if input.Changed() {
+					a.quick.selected = -1
+				}
 				if input.Submitted() {
-					a.submitQuickSearch()
+					trimmed := strings.TrimSpace(a.quick.query)
+					if (trimmed == "" || trimmed == a.quick.submitted) && openSelected(false) {
+					} else {
+						a.submitQuickSearch()
+					}
 				}
 				if iconButton(c, iconClose, "关闭快捷搜索 · Esc").Clicked() {
 					a.closeQuickSearch()
@@ -263,10 +332,18 @@ func (a *app) quickSearchView(c *ui.Context) {
 					a.quick.generation++
 					a.quick.loading = false
 					a.quick.rooms = nil
+					a.quick.selected = -1
 					a.quick.submitted = ""
 					a.quick.err = ""
+					if trimmed := strings.TrimSpace(a.quick.query); trimmed != "" && !directRoomQuery(trimmed) {
+						a.submitQuickSearch()
+					}
 				}
-				ui.Text(c, shortcutLabel("⌘L / ⌘K")).FontSize(10.5).TextColor(p.faint).Grow(1)
+				hint := "↑↓ 选择 · ↵ 打开"
+				if a.page == "monitor" {
+					hint = "↑↓ 选择 · ↵ 加入"
+				}
+				ui.Text(c, hint).FontSize(10.5).TextColor(p.faint).Grow(1)
 				if a.quick.loading {
 					ui.Spinner(c).Size(13, 13)
 				}
@@ -285,20 +362,16 @@ func (a *app) quickSearchView(c *ui.Context) {
 			_, height := c.Size()
 			ui.Scroll(c.Key("results")).MaxHeight(max(100, min(360, height-285))).Children(func() {
 				ui.Column(c).Gap(4).Children(func() {
-					groups := a.quickRoomGroups()
-					added := make(map[string]bool)
-					if a.page == "monitor" {
-						for _, room := range a.monitorRooms() {
-							added[roomKey(room)] = true
-						}
-					}
 					roomCount := 0
+					flatIndex := 0
 					for _, group := range groups {
 						if group.label != "" && len(group.rooms) > 0 {
 							ui.Text(c, group.label).FontSize(10.5).FontWeight(500).TextColor(p.muted).Padding(2, 8, 5, 8)
 						}
 						roomCount += len(group.rooms)
 						for _, room := range group.rooms {
+							idx := flatIndex
+							flatIndex++
 							action := "切换到 "
 							alreadyAdded := added[roomKey(room)]
 							if a.page == "monitor" {
@@ -309,7 +382,14 @@ func (a *app) quickSearchView(c *ui.Context) {
 							}
 							b := ui.ButtonBase(c.Key(roomKey(room))).FillWidth().Height(62).Padding(8).Gap(11).Radius(8).AlignItems(ui.Center).
 								Label(action + a.displayRoomName(room) + " " + room.Title).Disabled(alreadyAdded)
-							buttonFeedback(b, p)
+							if idx == a.quick.selected && !alreadyAdded {
+								b.Background(p.selected).FocusRing(true)
+							} else {
+								buttonFeedback(b, p)
+							}
+							if b.Hovered() && !alreadyAdded {
+								a.quick.selected = idx
+							}
 							if a.page != "monitor" && a.canAddSideRoom(room) {
 								b.ContextMenu(func(m *ui.Menu) {
 									if m.Item("在副画面播放").Chosen() {

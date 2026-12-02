@@ -309,7 +309,7 @@ func defaultQualityLabel(value string) string {
 func (a *app) playbackSettings(c *ui.Context) {
 	p := colors(c.Theme())
 	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
-		settingsGroup(c, "播放", func() {
+		settingsGroup(c, "内核与画质", func() {
 			if player.NativeBackendAvailable() {
 				settingsRow(c, "播放内核", func() {
 					label := "mpv"
@@ -345,6 +345,7 @@ func (a *app) playbackSettings(c *ui.Context) {
 				})
 				settingsDivider(c)
 			}
+			a.mediaFoundationSettings(c)
 			settingsRow(c, "默认画质", func() {
 				label := defaultQualityLabel(a.library.Preferences.DefaultQuality)
 				choices := make([]string, len(defaultQualityOptions))

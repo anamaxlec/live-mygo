@@ -4,6 +4,12 @@
 
 安装程序为未签名测试构建，安装到当前用户，无需管理员权限。便携版解压后运行 `LiveMyGo.exe`，保留同目录的 `libmpv-2.dll` 和 `cacert.pem`。
 
+## Media Foundation 试播
+
+直播间「⋯」菜单可用 Media Foundation 单独试播支持的 HLS 或 MP4 线路。当前线路为 FLV 时，如同一画质有可用 HLS 线路，也可试播。需要 Cookie 或自定义鉴权头的线路继续使用 mpv。试播没有出画时会回到原来的播放器，关闭试播也会恢复原来的播放。
+
+在「设置 → 播放 → Media Foundation 试播」可以打开本地 MP4、M4V 或 MOV，先用本地 H.264/AAC 样片验证。要查看实际解码情况，可以在任务管理器的 GPU 性能页选择「视频解码」引擎。Media Foundation 能打开视频和机器实际启用 DXVA 是两项独立检查。
+
 此版本包含 Windows 播放 CPU 开销优化：渲染线程改由 mpv 新帧回调唤醒，暂停或空闲时不再每 4 ms 轮询；RGB 帧的 alpha 改为按 32 位批量补齐。另包含内存优化：封面以压缩缩略图缓存并在 GPU 上传后释放 RGBA 像素；mpv 后向缓存降至 4 MiB，本地文件不再启用流缓存。
 
 2026-10-30 已在 Windows 11 x64、200% 缩放（192 DPI，3072×1920）实机运行。`go test ./...`、`go vet ./...`、`go run ./cmd/package-windows -test` 均通过。视频已可用：libmpv 的 D3D11 子窗口没有进入 MyGo 的合成层，因此改为 Render API 软件输出（`vo=libmpv`、`MPV_RENDER_API_TYPE_SW`），把 RGB 帧上传为 MyGo 位图，再由 UI 线程合成。本地 H.264 测试视频和 B 站、虎牙、斗鱼、抖音、企鹅体育真实直播均有画面与音频解码；QA 报告 `rendering.backend` 为 `libmpv-render-sw`，不同平台首帧约 0.6–2.1 秒。另一次 97 秒直播测试（2560×1440、60 fps 源，渲染上限 1920×1080）渲染 585 帧、0 丢帧、`d3d11va-copy`，CPU 约 4.7 秒用户态 + 5.7 秒内核态，峰值 RSS 约 493 MiB。macOS 已验证原生播放、实时消息、小窗往返和界面布局，并运行 race 测试。

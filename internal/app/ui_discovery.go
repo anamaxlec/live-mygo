@@ -45,9 +45,21 @@ func (a *app) discoveryView(c *ui.Context, rooms []platforms.Room) {
 		rows = append(rows, discoveryRow{key, func(c *ui.Context) {
 			ui.Row(c).Height(42).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.text).Grow(1)
-				if page != "" && ui.Button(c, "全部").Label("查看全部"+title).FontSize(10.5).Height(25).Clicked() {
-					a.pendingPage = page
-					c.After(time.Nanosecond)
+				if page != "" {
+					all := ui.ButtonBase(c.Key("all-"+page)).Height(26).PaddingX(7).Radius(6).Gap(3).AlignItems(ui.Center).Label("查看全部" + title)
+					bg, ink := ui.Transparent, p.muted
+					if all.Hovered() || all.FocusVisible() {
+						bg, ink = p.hover, p.text
+					}
+					all.Background(all.AnimateColor("bg", bg, ui.Animation{Duration: 110 * time.Millisecond})).FocusRing(true)
+					all.Children(func() {
+						ui.Text(c, "全部").FontSize(11.5).FontWeight(500).TextColor(ink)
+						ui.Icon(c, iconChevron).Size(12, 12).TextColor(ink)
+					})
+					if all.Clicked() {
+						a.pendingPage = page
+						c.After(time.Nanosecond)
+					}
 				}
 				if key == "recommend-heading" {
 					a.recommendationSettings(c)

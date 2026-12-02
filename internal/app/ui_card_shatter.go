@@ -47,16 +47,15 @@ func (a *app) shatterCardView(c *ui.Context) {
 		nowPlayingCardPanel(c.Key("card-fragments"), p).Absolute().Left(s.bounds.X).Top(s.bounds.Y).
 			Size(s.bounds.W, s.bounds.H).PassThrough().Role(ui.RoleNone).Cache().
 			Effect(cardShatterEffect{start: s.start}).Children(func() {
-			a.channelCardIdentity(c, s.room)
+			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Start).Children(func() {
+				ui.Box(c).Grow(1).MinWidth(0).Children(func() { a.channelCardIdentity(c, s.room) })
+				ui.Box(c).Size(24, 24).Center().Children(func() { ui.Icon(c, iconClose).Size(17, 17).TextColor(p.muted) })
+			})
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(4, 4).Radius(2).Background(s.dot)
 				ui.Text(c, s.status).FontSize(10).TextColor(p.muted).Grow(1)
-				for i, glyph := range []*ui.SVG{iconClose, pause, volume, iconRefresh} {
-					size := float32(26)
-					if i == 0 {
-						size = 24
-					}
-					ui.Box(c).Size(size, size).Center().Children(func() { ui.Icon(c, glyph).Size(17, 17).TextColor(p.muted) })
+				for _, glyph := range []*ui.SVG{pause, volume, iconRefresh} {
+					ui.Box(c).Size(26, 26).Center().Children(func() { ui.Icon(c, glyph).Size(17, 17).TextColor(p.muted) })
 				}
 			})
 		})

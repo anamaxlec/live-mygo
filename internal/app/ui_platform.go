@@ -35,7 +35,7 @@ func titlebarLeft(c *ui.Context) float32 {
 
 func browseSidebarLeft(c *ui.Context) float32 {
 	if runtime.GOOS == "windows" {
-		return 17
+		return max(17, c.TitleBar().Left+14)
 	}
 	return titlebarLeft(c)
 }

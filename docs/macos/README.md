@@ -86,14 +86,15 @@ macOS 上需要确认两处都用了 `a.browseLeftInset(c)-filterTabPad`：
 
 ### 5. 播放页标题
 
-`watchHeader` 的 macOS 分支要保持：
+`watchHeader` 保持导航按钮与浏览页同位锚定，标题跟随动画中的 `navWidth` 对齐播放器左边线：
 
 ```go
+inset := watchHeaderInset(c) // 与浏览页侧栏按钮同位（browseSidebarLeft）
 titleEdge := navWidth + watchFrameInset + watchFrameBorder
-inset := max(titlebarLeft(c), titleEdge-navigationWidth-titleGap)
+gap := max(watchTitleGap, titleEdge-inset-watchNavigationWidth)
 ```
 
-导航按钮组宽 65、与标题间距 12。侧栏收起/展开时标题必须跟随动画中的 `navWidth`，而不是固定 `sidebarWidth`；否则标题会在动画期间跳动。Windows 分支因为左上角没有红绿灯，导航按钮从窗口左缘开始，标题仍对齐播放器左边线。
+导航按钮组按「侧栏开关、返回列表」顺序排布（宽 65，最小标题间距 12）。这样侧栏按钮在浏览页、播放页以及展开/收起动画中都完全不动；标题则通过可伸缩的 `gap` 紧贴播放器左边线平滑过渡。
 
 ## 验证
 

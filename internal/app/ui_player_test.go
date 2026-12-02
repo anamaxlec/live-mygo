@@ -62,6 +62,59 @@ func TestWatchTitleAlignsWithVideoAndNavigationStaysToItsLeft(t *testing.T) {
 	}
 }
 
+func TestSidebarToggleStaysStationaryAcrossPagesAndToggle(t *testing.T) {
+	a := polishApp(t)
+	a.title = "稳定性测试直播"
+	a.targetRoom = platforms.Room{Platform: platforms.Bilibili, ID: "1", Title: a.title, Anchor: "主播"}
+	tester := ui.NewTester(a.view, 1180, 720)
+	tester.SetTitleBar(ui.TitleBar{Left: 96, Height: 58})
+
+	browseOpen, ok := tester.Find("显示 / 隐藏导航侧栏")
+	if !ok {
+		t.Fatal("浏览页缺少侧栏开关")
+	}
+	if err := tester.Click("显示 / 隐藏导航侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Advance(250 * time.Millisecond)
+	browseClosed, ok := tester.Find("显示 / 隐藏导航侧栏")
+	if !ok || browseClosed != browseOpen {
+		t.Fatalf("浏览页收起侧栏后按钮位置偏移：open=%+v closed=%+v", browseOpen, browseClosed)
+	}
+
+	a.page, a.focusMode = "player", false
+	tester.Frame()
+	tester.Advance(300 * time.Millisecond)
+	watchOpen, ok := tester.Find("显示 / 隐藏导航侧栏")
+	backOpen, backOK := tester.Find("返回列表 · Esc")
+	if !ok || !backOK {
+		t.Fatalf("观看页缺少导航按钮：sidebarOK=%v backOK=%v", ok, backOK)
+	}
+	if watchOpen != browseOpen {
+		t.Fatalf("切到观看页后侧栏开关发生偏移：browse=%+v watch=%+v", browseOpen, watchOpen)
+	}
+	if backOpen.X <= watchOpen.X {
+		t.Fatalf("返回按钮应在侧栏开关右侧：sidebar=%+v back=%+v", watchOpen, backOpen)
+	}
+
+	if err := tester.Click("显示 / 隐藏导航侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Advance(90 * time.Millisecond)
+	watchMid, ok := tester.Find("显示 / 隐藏导航侧栏")
+	backMid, _ := tester.Find("返回列表 · Esc")
+	if !ok || watchMid != browseOpen || backMid != backOpen {
+		t.Fatalf("观看页侧栏动画期间按钮发生偏移：sidebar=%+v(want %+v) back=%+v(want %+v)", watchMid, browseOpen, backMid, backOpen)
+	}
+
+	tester.Advance(300 * time.Millisecond)
+	watchClosed, ok := tester.Find("显示 / 隐藏导航侧栏")
+	backClosed, _ := tester.Find("返回列表 · Esc")
+	if !ok || watchClosed != browseOpen || backClosed != backOpen {
+		t.Fatalf("观看页收起侧栏后按钮发生偏移：sidebar=%+v(want %+v) back=%+v(want %+v)", watchClosed, browseOpen, backClosed, backOpen)
+	}
+}
+
 func TestWatchLayoutKeepsControlsInsideVideoAndChatOnRight(t *testing.T) {
 	for _, width := range []int{1000, 1180, 1480} {
 		for _, sidebar := range []bool{false, true} {

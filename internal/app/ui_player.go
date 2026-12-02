@@ -184,13 +184,10 @@ func (a *app) watchChrome(c *ui.Context) ui.Color {
 	return colors(c.Theme()).sidebar
 }
 
-const watchNavigationWidth, watchTitleGap float32 = 65, 12
+const watchNavigationWidth, watchTitleGap, watchBackOffset float32 = 65, 12, 35
 
-func watchHeaderInset(c *ui.Context, sidebar float32) float32 {
-	if runtime.GOOS == "windows" {
-		return titlebarLeft(c)
-	}
-	return max(titlebarLeft(c), sidebar+watchFrameInset+watchFrameBorder-watchNavigationWidth-watchTitleGap)
+func watchHeaderInset(c *ui.Context) float32 {
+	return browseSidebarLeft(c)
 }
 
 func (a *app) watchHeader(c *ui.Context) {
@@ -208,12 +205,9 @@ func (a *app) watchHeader(c *ui.Context) {
 	if a.snap {
 		sidebar = a.snapNav
 	}
-	inset := watchHeaderInset(c, sidebar)
-	gap := watchTitleGap
-	if runtime.GOOS == "windows" {
-		// 没有红绿灯占用左上角，导航按钮从左边缘开始；标题仍对齐播放器左边线。
-		gap = max(watchTitleGap, sidebar+watchFrameInset+watchFrameBorder-inset-watchNavigationWidth)
-	}
+	inset := watchHeaderInset(c)
+	// 侧栏与返回按钮锚定在固定位置，不随侧栏展开/收起左右漂移；标题仍对齐播放器左边线。
+	gap := max(watchTitleGap, sidebar+watchFrameInset+watchFrameBorder-inset-watchNavigationWidth)
 	ui.Box(c).Fill().Background(a.watchChrome(c)).Children(func() {
 		a.watchHeaderControls(c, viewer, inset, titlebarRight(c, 16), gap, false)
 	})
@@ -236,19 +230,15 @@ func (a *app) watchHeaderControls(c *ui.Context, viewer *app, left, right, gap f
 	}
 	ui.Row(c).Fill().Padding(0, right, 0, left).Gap(actionGap).AlignItems(ui.Center).DragWindow().Children(func() {
 		ui.Row(c).Width(navWidth).Shrink(0).Gap(navGap).AlignItems(ui.Center).Children(func() {
+			if button(c.Key("watch-sidebar"), iconSidebar, "显示 / 隐藏导航侧栏").Clicked() {
+				a.focusMode = !a.focusMode
+				a.fitWindowToVideo(false)
+			}
 			back := button(c.Key("watch-back"), iconBack, "返回列表 · Esc")
 			if a.snap {
 				back.Label("").Tooltip("").Role(ui.RoleNone).PassThrough()
 			} else if back.Clicked() {
 				a.backToBrowse(c)
-			}
-			navOpen := !a.focusMode
-			if a.snap {
-				navOpen = a.snapNav > .1
-			}
-			if button(c.Key("watch-sidebar"), iconSidebar, "显示 / 隐藏导航侧栏", navOpen).Clicked() {
-				a.focusMode = !a.focusMode
-				a.fitWindowToVideo(false)
 			}
 		})
 		if gap > 0 {
@@ -288,6 +278,7 @@ func (a *app) watchHeaderControls(c *ui.Context, viewer *app, left, right, gap f
 		more.Menu(func(m *ui.Menu) {
 			viewer.captureMenu(m)
 			m.Separator()
+			viewer.mediaFoundationMenu(m)
 			if m.Item("系统画中画").Checked(viewer.systemPicture != nil).Disabled(viewer.systemPicture == nil && !viewer.canOpenSystemPicture()).Chosen() {
 				viewer.toggleSystemPicture()
 			}
@@ -532,7 +523,7 @@ func (a *app) transportView(c *ui.Context, width, opacity float32) {
 			a.playbackButtons(c, !compact)
 			ui.Box(c).Grow(1).MinWidth(4)
 			if !compact {
-				a.streamControls(c)
+				a.streamControls(c, false)
 			} else {
 				status := "直播中"
 				if a.stats.Paused {
@@ -543,7 +534,7 @@ func (a *app) transportView(c *ui.Context, width, opacity float32) {
 			}
 		})
 		if compact {
-			ui.Row(c).Height(32).Margin(6, 0, 0, 0).Gap(3).AlignItems(ui.Center).Children(func() { a.streamControls(c) })
+			ui.Row(c).Height(32).Margin(6, 0, 0, 0).Gap(3).AlignItems(ui.Center).Children(func() { a.streamControls(c, true) })
 		}
 	})
 	if a.focusControls && opacity > .01 {
@@ -618,13 +609,15 @@ func (a *app) setVolume() {
 	}
 }
 
-func (a *app) streamControls(c *ui.Context) {
+func (a *app) streamControls(c *ui.Context, compact bool) {
 	a.qualitySelector(c)
 	a.sourceSelector(c)
-	ui.Box(c).Grow(1).MinWidth(1)
+	if compact {
+		ui.Box(c).Grow(1).MinWidth(1)
+	}
 	mediaDivider(c)
 	if a.targetRoom.Platform == platforms.FLive {
-		if a.mediaButton(c.Key("playback-settings"), iconSettings, "播放设置").Clicked() {
+		if a.mediaButton(c.Key("playback-settings"), iconTune, "播放设置").Clicked() {
 			a.settingsWindow(settingsPlayback)
 		}
 	} else {
@@ -635,7 +628,7 @@ func (a *app) streamControls(c *ui.Context) {
 		if a.mediaButton(c.Key("barrage"), danmakuIcon, danmakuLabel, a.barrageVisible()).Disabled(a.audioOnly()).Clicked() {
 			a.toggleBarrage()
 		}
-		settings := a.mediaButton(c.Key("barrage-settings"), iconSettings, "弹幕与画面设置")
+		settings := a.mediaButton(c.Key("barrage-settings"), iconTune, "弹幕与画面设置")
 		if settings.Clicked() {
 			a.danmakuOpen = !a.danmakuOpen
 		}
@@ -645,7 +638,7 @@ func (a *app) streamControls(c *ui.Context) {
 		a.closePlayerMenus()
 		a.toggleCompanion()
 	}
-	sleep := a.mediaButton(c.Key("sleep-timer"), iconHistory, "睡眠定时", !a.sleepUntil.IsZero()).Disabled(!a.shown)
+	sleep := a.mediaButton(c.Key("sleep-timer"), iconSleep, "睡眠定时", !a.sleepUntil.IsZero()).Disabled(!a.shown)
 	sleep.Menu(a.sleepMenu)
 	if !a.sleepUntil.IsZero() {
 		sleep.Tooltip("睡眠定时 · " + a.sleepUntil.Format("15:04") + " 停止")

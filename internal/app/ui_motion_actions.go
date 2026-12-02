@@ -127,12 +127,12 @@ func (a *app) channelCardIdentity(c *ui.Context, room platforms.Room) {
 		display = s.previous
 	}
 	row.Children(func() {
-		ui.Box(c).Size(40, 40).Radius(7).Clip().Background(p.soft).Children(func() {
-			a.coverImage(c, display.Cover, 7)
+		ui.Box(c).Size(52, 30).Shrink(0).Radius(6).Clip().Background(p.soft).Children(func() {
+			a.coverImage(c, display.Cover, 6)
 			if t < 1 {
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(20 * gate).Background(p.text)
-				ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(20 * gate).Background(p.text)
-				ui.Box(c).Absolute().Top(19.4).Left(4 + 7*float32(math.Sin(float64(t)*math.Pi))).Right(4).Height(1.2).Background(p.accent).Opacity(gate)
+				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(15 * gate).Background(p.text)
+				ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(15 * gate).Background(p.text)
+				ui.Box(c).Absolute().Top(14.4).Left(4 + 7*float32(math.Sin(float64(t)*math.Pi))).Right(4).Height(1.2).Background(p.accent).Opacity(gate)
 			}
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Clip().Children(func() {

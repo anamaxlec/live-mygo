@@ -3,6 +3,7 @@
 package app
 
 import (
+	"fmt"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
 	"live-mygo/internal/platforms"
@@ -202,5 +203,133 @@ func TestRoomCardsDoNotShowDuplicateTitleTooltip(t *testing.T) {
 		if count != 1 {
 			t.Fatalf("卡片标题在悬停时出现了 %d 次，可能仍有重复标题提示：%v", count, tester.Texts())
 		}
+	}
+}
+
+func TestUIPolishOverflowCategoryWideChatQuickSearchAndMonitorAudio(t *testing.T) {
+	// 1. 溢出分区在顶栏显示当前分区名
+	a := polishApp(t)
+	a.page = "bilibili"
+	a.platformLabel = "哔哩哔哩"
+	a.categories[platforms.Bilibili] = []platforms.Category{
+		{ID: "1", Name: "网游"}, {ID: "2", Name: "单机"}, {ID: "3", Name: "手游"},
+		{ID: "4", Name: "娱乐"}, {ID: "5", Name: "虚拟"},
+		{ID: "6", Name: "生活", Children: []platforms.Category{{ID: "61", ParentID: "6", Name: "户外露营"}}},
+	}
+	a.category = platforms.Category{ID: "61", ParentID: "6", Name: "户外露营"}
+	tester := ui.NewTester(a.view, 1180, 780)
+	if _, ok := tester.Find("户外露营"); !ok {
+		t.Fatalf("溢出分区未在顶栏显示名称：%v", tester.Texts())
+	}
+
+	// 2. 宽弹幕栏中气泡宽度应突破旧的 258 DIP 硬编码上限
+	chatApp := polishApp(t)
+	chatApp.targetRoom = platforms.Room{Platform: platforms.Huya, ID: "10188", Title: "宽弹幕测试"}
+	chatApp.chatList = ui.ListState{FollowEnd: true}
+	longText := "这是一条用于验证宽弹幕面板下气泡能够跟随面板宽度自然伸展而不被旧上限提前折行的测试弹幕内容"
+	chatApp.chatMessages = []platforms.ChatMessage{{ID: 1, User: "观众", Text: longText}}
+	chatView := ui.NewTester(func(c *ui.Context) { chatApp.chatView(c, 360) }, 360, 500)
+	if _, ok := chatView.Find("弹幕"); !ok {
+		t.Fatal("虎牙弹幕顶栏缺少“弹幕”标题")
+	}
+	bubble, ok := chatView.Find("观众：" + longText)
+	if !ok || bubble.W <= 270 {
+		t.Fatalf("宽弹幕栏气泡未随宽度扩展：%+v", bubble)
+	}
+
+	// 3. 快捷搜索支持方向键选择结果
+	qs := polishApp(t)
+	qs.page = "home"
+	qs.library.History = []platforms.Room{
+		{Platform: platforms.Bilibili, ID: "1", Anchor: "主播一", Title: "房间一"},
+		{Platform: platforms.Douyu, ID: "2", Anchor: "主播二", Title: "房间二"},
+	}
+	qs.openQuickSearch()
+	qsView := ui.NewTester(qs.view, 1180, 780)
+	qsView.Key(0, ui.KeyDown)
+	qsView.Key(0, ui.KeyDown)
+	if qs.quick.selected != 1 {
+		t.Fatalf("快捷搜索方向键未切换选中项：%d", qs.quick.selected)
+	}
+
+	// 4. 监控室仅听此路与全部静音
+	mon := polishApp(t)
+	r1 := platforms.Room{Platform: platforms.Bilibili, ID: "1", Anchor: "甲"}
+	r2 := platforms.Room{Platform: platforms.Douyu, ID: "2", Anchor: "乙"}
+	mon.library.Monitor = &library.MonitorState{
+		Rooms:   []platforms.Room{r1, r2},
+		Audible: map[string]bool{roomKey(r1): true, roomKey(r2): true},
+	}
+	mon.soloMonitorAudio(roomKey(r2))
+	if mon.monitorAudioEnabled(roomKey(r1)) || !mon.monitorAudioEnabled(roomKey(r2)) {
+		t.Fatalf("仅听此路声音未静音其他路：%+v", mon.monitorState().Audible)
+	}
+	mon.muteAllMonitorAudio()
+	if len(mon.monitorState().Audible) != 0 {
+		t.Fatalf("全部静音未清空出声列表：%+v", mon.monitorState().Audible)
+	}
+}
+
+func TestChatListSmoothFollowAndAdaptiveBatching(t *testing.T) {
+	if got := chatBatchLimit(1); got != 1 {
+		t.Fatalf("单条弹幕应逐条投递：got=%d", got)
+	}
+	if got := chatBatchLimit(4); got != 1 {
+		t.Fatalf("小突发应逐条投递避免硬跳：got=%d", got)
+	}
+	if got := chatBatchLimit(24); got < 4 || got > 6 {
+		t.Fatalf("中等流量应按队列深度平滑分批：got=%d", got)
+	}
+	if got := chatBatchLimit(1000); got != 64 {
+		t.Fatalf("极端流量应有单批上限：got=%d", got)
+	}
+
+	a := polishApp(t)
+	a.targetRoom = platforms.Room{Platform: platforms.Bilibili, ID: "100", Title: "平滑弹幕测试"}
+	a.chatList = ui.ListState{FollowEnd: true}
+	for i := 1; i <= 20; i++ {
+		a.chatMessages = append(a.chatMessages, platforms.ChatMessage{
+			ID:   uint64(i),
+			User: fmt.Sprintf("观众%d", i),
+			Text: fmt.Sprintf("第 %d 条历史消息", i),
+		})
+	}
+	a.chatNext = 20
+	view := ui.NewTester(func(c *ui.Context) { a.chatView(c, 300) }, 300, 420)
+	prevLast, ok := view.Find("观众20：第 20 条历史消息")
+	if !ok {
+		t.Fatal("初始最后一条弹幕未显示")
+	}
+
+	a.chatNext = 21
+	a.chatMessages = append(a.chatMessages, platforms.ChatMessage{
+		ID:       21,
+		User:     "新观众",
+		Text:     "刚刚发出的新弹幕",
+		Received: view.Now(),
+	})
+	view.Frame()
+	if !a.chatList.AtEnd() {
+		t.Fatal("新弹幕滑入期间列表应保持 AtEnd 状态")
+	}
+	start, ok := view.Find("新观众：刚刚发出的新弹幕")
+	if !ok {
+		t.Fatal("未找到新弹幕气泡")
+	}
+	view.Advance(90 * time.Millisecond)
+	mid, ok := view.Find("新观众：刚刚发出的新弹幕")
+	if !ok {
+		t.Fatal("动画中段丢失新弹幕气泡")
+	}
+	view.Advance(800 * time.Millisecond)
+	settled, ok := view.Find("新观众：刚刚发出的新弹幕")
+	if !ok {
+		t.Fatal("动画结束后丢失新弹幕气泡")
+	}
+	if !(start.Y > mid.Y && mid.Y > settled.Y) {
+		t.Fatalf("新弹幕未从底部平滑上推：start=%.2f mid=%.2f settled=%.2f prevLast=%.2f", start.Y, mid.Y, settled.Y, prevLast.Y)
+	}
+	if settled.Y > prevLast.Y+2 || settled.Y < prevLast.Y-2 {
+		t.Fatalf("新弹幕落位未与原底部对齐：settled=%.2f prevLast=%.2f", settled.Y, prevLast.Y)
 	}
 }

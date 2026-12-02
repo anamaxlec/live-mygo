@@ -339,7 +339,7 @@ func (a *app) playerMotionSheet(c *ui.Context, fx returnToCardEffect, nav, chat 
 		ui.Box(c).Absolute().Fill().Role(ui.RoleNone)
 		if fx.opening && fx.progressAt(c.Now()) >= .075 && width > 0 && height > 0 {
 			shape := cardShapeAt(ui.Rect{W: width, H: height}, *fx.card, 1-fx.progressAt(c.Now()))
-			back := shape.mapRect(ui.Rect{X: watchHeaderInset(c, nav), Y: (watchHeaderHeight - 30) / 2, W: 30, H: 30})
+			back := shape.mapRect(ui.Rect{X: watchHeaderInset(c) + watchBackOffset, Y: (watchHeaderHeight - 30) / 2, W: 30, H: 30})
 			button := ui.ButtonBase(c.Key("opening-back")).Absolute().Left(back.X).Top(back.Y).Size(back.W, back.H).
 				Background(ui.Transparent).FocusRing(false).Label("返回列表 · Esc")
 			// 按下时命中移动中的按钮，松开时它可能已经滑出了指针下方。

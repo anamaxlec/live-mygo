@@ -252,7 +252,6 @@ func filterButton(c *ui.Context, label string, selected bool, dropdown ...bool) 
 }
 
 func (a *app) categoryBar(c *ui.Context) {
-	p := colors(c.Theme())
 	groups := a.categories[a.platform()]
 	ui.Row(c).Height(30).Margin(0, contentInset, 20, a.browseLeftInset(c)-filterTabPad).Gap(4).AlignItems(ui.Center).Children(func() {
 		if filterButton(c.Key("all"), "全部直播", a.category.ID == "").Clicked() {
@@ -266,8 +265,12 @@ func (a *app) categoryBar(c *ui.Context) {
 			}
 			return
 		}
+		overflowSelected := a.category.ID != ""
 		for _, group := range groups[:min(5, len(groups))] {
 			selected := a.category.ParentID == group.ID
+			if selected {
+				overflowSelected = false
+			}
 			label := group.Name
 			if selected {
 				label = a.category.Name
@@ -288,16 +291,13 @@ func (a *app) categoryBar(c *ui.Context) {
 			})
 		}
 		if len(groups) > 5 {
-			b := ui.ButtonBase(c.Key("more-categories")).Height(28).PaddingX(10).Radius(7).Gap(4).Label("更多分区")
-			if b.Hovered() {
-				b.Background(p.hover)
+			moreLabel := "更多"
+			if overflowSelected && a.category.Name != "" {
+				moreLabel = a.category.Name
 			}
-			b.Children(func() {
-				ui.Text(c, "更多").FontSize(12).TextColor(p.muted)
-				ui.Icon(c, iconChevronDown).Size(11, 11).TextColor(p.muted)
-			})
+			b := filterButton(c.Key("more-categories"), moreLabel, overflowSelected, true).Label("更多分区")
 			if b.Clicked() {
-				a.categoryWindow("")
+				a.categoryWindow(a.category.ParentID)
 			}
 		}
 	})
@@ -402,9 +402,9 @@ func (a *app) roomGrid(c *ui.Context, rooms []platforms.Room, skeleton, more boo
 
 func (a *app) roomCard(c *ui.Context, r platforms.Room, coverHeight float32, recommended bool) {
 	p := colors(c.Theme())
-	ui.Column(c.Key(string(r.Platform) + ":" + r.ID)).Gap(6).Children(func() {
+	ui.Column(c.Key(string(r.Platform) + ":" + r.ID)).Gap(4).Children(func() {
 		menu := func(m *ui.Menu) { a.roomMenu(c, m, r, recommended) }
-		b := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).WidthPercent(100).MinWidth(0).Gap(9).Radius(9).Label("播放 " + r.Anchor + " " + r.Title).Disabled(a.player == nil)
+		b := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).WidthPercent(100).MinWidth(0).Gap(7).Radius(9).Label("播放 " + r.Anchor + " " + r.Title).Disabled(a.player == nil)
 		b.Children(func() {
 			ui.Box(c).Height(coverHeight).Radius(9).Background(p.soft).Children(func() {
 				a.coverImage(c, r.Cover, 9)
@@ -420,7 +420,7 @@ func (a *app) roomCard(c *ui.Context, r platforms.Room, coverHeight float32, rec
 					}
 					ui.Text(c, state).FontSize(10).TextColor(ink).Padding(4, 7).Background(p.bg).Radius(5).Absolute().Top(8).Right(8)
 				}
-				if r.Heat > 0 && (a.page == "bilibili" || a.page == "douyu") {
+				if r.Heat > 0 {
 					ui.Row(c).Absolute().Bottom(8).Right(8).Padding(3, 6).Radius(5).Gap(4).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.42)).Tooltip("平台热度").Children(func() {
 						ui.Icon(c, iconSignal).Size(11, 11).TextColor(ui.Hex("#ffffff"))
 						ui.Text(c, heatLabel(r.Heat)).FontSize(10).TextColor(ui.Hex("#ffffff"))
@@ -428,7 +428,7 @@ func (a *app) roomCard(c *ui.Context, r platforms.Room, coverHeight float32, rec
 				}
 				sourceBadge(c, r.Platform, false)
 			})
-			ui.Text(c, r.Title).FontSize(13).FontWeight(500).MaxLines(2).Height(34).WidthPercent(100).MinWidth(0).TextColor(p.text)
+			ui.Text(c, r.Title).FontSize(13).FontWeight(500).LineHeight(1.32).MaxLines(2).WidthPercent(100).MinWidth(0).TextColor(p.text)
 		})
 		if b.Clicked() {
 			a.playRoom(r)

@@ -100,7 +100,7 @@ func (a *app) view(c *ui.Context) {
 			a.win.ToggleFullScreen()
 		}
 	})
-	for i, page := range []string{"bilibili", "douyu", "favorites", "history"} {
+	for i, page := range []string{"home", "favorites", "history", "monitor"} {
 		target := page
 		c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { a.openPage(target) })
 	}
@@ -224,7 +224,7 @@ func (a *app) view(c *ui.Context) {
 		})
 	}
 	if a.builtPage != "player" {
-		if iconButton(c.Key("browse-sidebar"), iconSidebar, "显示 / 隐藏导航侧栏", !a.focusMode).Absolute().Left(browseSidebarLeft(c)).Top((watchHeaderHeight - 30) / 2).Clicked() {
+		if iconButton(c.Key("browse-sidebar"), iconSidebar, "显示 / 隐藏导航侧栏").Absolute().Left(browseSidebarLeft(c)).Top((watchHeaderHeight - 30) / 2).Clicked() {
 			a.focusMode = !a.focusMode
 		}
 	}
@@ -275,11 +275,13 @@ func (a *app) sidebar(c *ui.Context) {
 					a.navItem(c, string(platforms.FLive), platforms.FLive.Name(), logoFLive, 0)
 				}
 				ui.Box(c).Height(15)
-				count := 0
-				if a.library != nil {
-					count = len(a.library.Favorites)
+				liveFavorites := 0
+				for _, r := range a.favoriteRooms() {
+					if r.Live {
+						liveFavorites++
+					}
 				}
-				a.navItem(c, "favorites", "关注", iconHeart, count)
+				a.navItem(c, "favorites", "关注", iconHeart, liveFavorites)
 				a.navItem(c, "history", "最近观看", iconHistory, 0)
 				a.navItem(c, "monitor", "监控室", iconMonitor, len(a.monitorRooms()))
 			})
@@ -390,21 +392,19 @@ func (a *app) nowPlayingCard(c *ui.Context) {
 		}
 	}
 	card.Children(func() {
-		b := ui.ButtonBase(c.Key("now-playing")).FillWidth().Gap(9).AlignItems(ui.Center).Radius(7).Label("返回正在播放的直播间").Tooltip(r.Title)
-		b.Children(func() {
-			a.channelCardIdentity(c, r)
-		})
-		if b.Clicked() {
-			a.openFromCard(c, card.Bounds())
+		dot := p.faint
+		if a.shown && !a.stats.Paused && !a.busy && (a.decodedMS > 0 || a.playStarted.IsZero()) {
+			dot = ui.Hex("#5ba789")
 		}
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			dot := p.faint
-			if a.shown && !a.stats.Paused && !a.busy && (a.decodedMS > 0 || a.playStarted.IsZero()) {
-				dot = ui.Hex("#5ba789")
+		status := a.playbackState()
+		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Start).Children(func() {
+			b := ui.ButtonBase(c.Key("now-playing")).Grow(1).MinWidth(0).Gap(9).AlignItems(ui.Center).Radius(7).Label("返回正在播放的直播间").Tooltip(r.Title)
+			b.Children(func() {
+				a.channelCardIdentity(c, r)
+			})
+			if b.Clicked() {
+				a.openFromCard(c, card.Bounds())
 			}
-			status := a.playbackState()
-			ui.Box(c).Size(4, 4).Radius(2).Background(dot)
-			ui.Text(c, status).FontSize(10).TextColor(p.muted).Grow(1)
 			if iconButton(c.Key("stop-current"), iconClose, "关闭当前直播").Size(24, 24).Clicked() {
 				if !c.Preferences().ReduceMotion {
 					a.cardShatter = cardShatterState{start: c.Now(), bounds: card.Bounds(), room: r, status: status, dot: dot, paused: a.stats.Paused, muted: a.stats.Muted || a.volume == 0}
@@ -412,6 +412,10 @@ func (a *app) nowPlayingCard(c *ui.Context) {
 				}
 				a.closePlayback()
 			}
+		})
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(4, 4).Radius(2).Background(dot)
+			ui.Text(c, status).FontSize(10).TextColor(p.muted).Grow(1)
 			icon, label := iconPause, "暂停当前直播"
 			if a.stats.Paused {
 				icon, label = iconPlay, "继续当前直播"

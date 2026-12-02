@@ -167,6 +167,33 @@ func (a *app) toggleMonitorAudio(key string) {
 	}
 }
 
+func (a *app) soloMonitorAudio(key string) {
+	next := a.monitorState()
+	next.Audible = map[string]bool{key: true}
+	if a.saveMonitor(next) {
+		a.monitorSelected = key
+		for _, viewer := range a.monitorViewers {
+			muted := viewer.monitorKey != key
+			viewer.stats.Muted = muted
+			viewer.command("set", "mute", playbackYesNo(muted))
+		}
+	}
+}
+
+func (a *app) muteAllMonitorAudio() {
+	next := a.monitorState()
+	if len(next.Audible) == 0 {
+		return
+	}
+	next.Audible = nil
+	if a.saveMonitor(next) {
+		for _, viewer := range a.monitorViewers {
+			viewer.stats.Muted = true
+			viewer.command("set", "mute", "yes")
+		}
+	}
+}
+
 func (a *app) monitorVolume(key string) float64 {
 	if value := a.monitorState().Settings[key].Volume; value != nil {
 		return max(0, min(100, *value))
@@ -352,6 +379,7 @@ func (a *app) openMonitorRoom(c *ui.Context, room platforms.Room, frame ui.Rect)
 
 // adoptStream 用已取得的播放地址加载主播放器，沿用 resolveRoom 的成功路径但跳过网络解析。
 func (a *app) adoptStream(room platforms.Room, s *platforms.Stream) {
+	a.closeMediaFoundationPreview()
 	if a.reconnectTimer != nil {
 		a.reconnectTimer.Stop()
 		a.reconnectTimer = nil
@@ -589,12 +617,17 @@ func (a *app) monitorToolbar(c *ui.Context, roomCount int, state library.Monitor
 				}
 			}
 		})
-		add := keepVisible(ui.ButtonBase(c.Key("monitor-add")).Height(30).PaddingX(13).Center().Radius(6).
+		add := keepVisible(ui.ButtonBase(c.Key("monitor-add")).Height(30).PaddingX(13).Center().Radius(7).
 			Border(1, c.Theme().Border.Mix(watchControlsBorder, progress)).Label("添加直播间").Disabled(roomCount >= monitorMaxRooms))
 		buttonFeedback(add, p)
 		add.Children(func() { ui.Text(c, "添加直播间").SingleLine().FontSize(12).FontWeight(500).TextColor(p.text) })
 		if add.Clicked() {
 			a.openQuickSearch()
+		}
+		if len(state.Audible) > 0 {
+			if keepVisible(paletteIconButton(c.Key("monitor-mute-all"), p, iconMuted, "全部静音")).Clicked() {
+				a.muteAllMonitorAudio()
+			}
 		}
 		if keepVisible(paletteIconButton(c.Key("monitor-immersive"), p, iconImmersive, "沉浸式观看 · T", state.Immersive).
 			Role(ui.RoleToggleButton).Checked(state.Immersive)).Clicked() {
@@ -639,6 +672,9 @@ func (a *app) monitorTile(c *ui.Context, room platforms.Room, frame, canvas ui.R
 		if m.Item(label).Chosen() {
 			a.toggleMonitorAudio(key)
 		}
+		if m.Item("仅听此路声音").Chosen() {
+			a.soloMonitorAudio(key)
+		}
 		a.monitorRoomMenu(c, m, room, viewer, frame)
 	})
 	tile.Children(func() {
@@ -659,11 +695,20 @@ func (a *app) monitorTile(c *ui.Context, room platforms.Room, frame, canvas ui.R
 				ui.Text(c, status).FontSize(11).TextColor(ui.RGBA(255, 255, 255, .72)).MaxLines(2)
 			})
 		}
-		if a.monitorAudioEnabled(key) {
-			// 出声的画面常驻一个小喇叭，不用悬停也能看出哪几路在响。
-			ui.Box(c.Key("audible")).Absolute().Top(8).Left(8).Size(24, 24).Radius(12).Center().
+		audible := a.monitorAudioEnabled(key)
+		if audible {
+			// 出声的画面常驻标签，不用悬停也能看出哪几路在响以及对应主播。
+			ui.Row(c.Key("audible")).Absolute().Top(8).Left(8).Height(24).PaddingX(8).Gap(5).Radius(12).AlignItems(ui.Center).
 				Background(ui.RGBA(15, 15, 18, .72)).Label(name + " 正在出声").Children(func() {
-				ui.Icon(c, iconVolume).Size(13, 13).TextColor(ui.RGB(255, 255, 255))
+				ui.Icon(c, iconVolume).Size(12, 12).TextColor(ui.RGB(255, 255, 255))
+				if !immersive && frame.W >= 220 {
+					ui.Text(c, name).SingleLine().MaxWidth(min(132, frame.W-64)).FontSize(10.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, .92))
+				}
+			})
+		} else if !immersive && ready && frame.W >= 220 {
+			ui.Row(c.Key("badge")).Absolute().Top(8).Left(8).Height(22).PaddingX(8).Radius(11).AlignItems(ui.Center).
+				Background(ui.RGBA(15, 15, 18, .54)).PassThrough().Role(ui.RoleNone).Children(func() {
+				ui.Text(c, name).SingleLine().MaxWidth(min(132, frame.W-48)).FontSize(10.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, .78))
 			})
 		}
 		opacity := float32(0)
@@ -675,6 +720,10 @@ func (a *app) monitorTile(c *ui.Context, room platforms.Room, frame, canvas ui.R
 			ink := colors(c.Theme()).accent
 			ui.Box(c.Key("selected")).Absolute().Fill().PassThrough().Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
 				p.Stroke(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, ink, 0, 2)
+			})
+		} else {
+			ui.Box(c.Key("divider")).Absolute().Fill().PassThrough().Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Stroke(ui.Rect{X: r.X + .25, Y: r.Y + .25, W: r.W - .5, H: r.H - .5}, ui.RGBA(255, 255, 255, .09), 0, .5)
 			})
 		}
 	})
@@ -698,10 +747,13 @@ func (a *app) monitorTileControls(c *ui.Context, room platforms.Room, viewer *ap
 	}
 	opacity := bar.Animate("opacity", target, 140*time.Millisecond)
 	bar.Opacity(opacity).Hidden(opacity < .005).Children(func() {
-		move := ui.Row(c.Key("move")).Grow(1).MinWidth(0).FillHeight().PaddingX(5).AlignItems(ui.Center).
-			Cursor(ui.CursorMove).Label("移动 " + a.displayRoomName(room)).Tooltip("拖动房间名移动画面")
+		move := ui.Row(c.Key("move")).Grow(1).MinWidth(0).FillHeight().PaddingX(5).Gap(4).AlignItems(ui.Center).
+			Cursor(ui.CursorMove).Label("移动 " + a.displayRoomName(room)).Tooltip("拖动移动画面")
 		a.dragMonitorTile(c, move, key, frame, canvas, false)
-		move.Children(func() { ui.Text(c, name).SingleLine().FontSize(11).FontWeight(550).TextColor(ink).PassThrough() })
+		move.Children(func() {
+			ui.Icon(c, iconGrip).Size(12, 12).Shrink(0).TextColor(ui.RGBA(255, 255, 255, .48)).PassThrough()
+			ui.Text(c, name).SingleLine().FontSize(11).FontWeight(550).TextColor(ink).PassThrough()
+		})
 		playIcon, playLabel := iconPause, "暂停此路"
 		if viewer != nil && viewer.stats.Paused {
 			playIcon, playLabel = iconPlay, "继续此路"

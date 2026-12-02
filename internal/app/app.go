@@ -39,6 +39,7 @@ type app struct {
 	chatDragWidth   float32
 
 	win                                    *mygo.Window
+	mediaFoundationWin                     *mygo.Window
 	surface                                player.VideoSurface
 	player                                 *player.Player
 	videoBitmap                            *ui.Bitmap
@@ -478,6 +479,7 @@ func (a *app) resolveRoom(source platforms.Platform, input string, quality int, 
 		a.toast = err.Error()
 		return
 	}
+	a.closeMediaFoundationPreview()
 	a.stopRecording()
 	if a.page != "player" && !opts.keepBrowsing {
 		a.rememberHomeCatalog()
@@ -662,6 +664,7 @@ func (a *app) resolveRoom(source platforms.Platform, input string, quality int, 
 }
 
 func (a *app) playFile(path string) {
+	a.closeMediaFoundationPreview()
 	if !filepath.IsAbs(path) {
 		absolute, err := filepath.Abs(path)
 		if err != nil {
@@ -704,6 +707,7 @@ func (a *app) stop() {
 	a.returnFrame = nil
 	a.stopRecording()
 	a.generation++
+	a.closeMediaFoundationPreview()
 	if a.resolveCancel != nil {
 		a.resolveCancel()
 	}
@@ -797,6 +801,7 @@ func (a *app) quit() {
 	}
 	a.closeSystemPicture()
 	a.closing = true
+	a.closeMediaFoundationPreview()
 	if a.recordingTimer != nil {
 		a.recordingTimer.Stop()
 		a.recordingTimer = nil

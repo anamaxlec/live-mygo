@@ -36,7 +36,7 @@ func (c *Client) Recommend(ctx context.Context, p Platform, page int) (Catalog, 
 		return c.huyaCatalog(ctx, page, "")
 	}
 	if p == Douyu {
-		return c.douyuCatalog(ctx, fmt.Sprintf("https://www.douyu.com/japi/weblist/apinc/allpage/6/%d", page), page)
+		return c.douyuCatalog(ctx, fmt.Sprintf("https://www.douyu.com/gapi/rkc/directory/mixList/0_0/%d", page), page)
 	}
 	return c.biliCatalog(ctx, page, Category{})
 }
@@ -216,6 +216,9 @@ func (c *Client) biliGuest(ctx context.Context) (*Client, error) {
 			return c, nil
 		}
 	}
+	if c.biliGuestCookie() != "" {
+		return c, nil
+	}
 	var response struct {
 		Code int `json:"code"`
 		Data struct {
@@ -229,41 +232,55 @@ func (c *Client) biliGuest(ctx context.Context) (*Client, error) {
 	if response.Code != 0 || response.Data.B3 == "" {
 		return nil, errors.New("B 站游客会话初始化失败")
 	}
-	guest := &Client{HTTP: c.HTTP, Cookies: c.Cookies, guestBili: "buvid3=" + response.Data.B3 + "; buvid4=" + response.Data.B4}
-	return guest, nil
+	c.biliMu.Lock()
+	c.guestBili = "buvid3=" + response.Data.B3 + "; buvid4=" + response.Data.B4
+	c.biliMu.Unlock()
+	return c, nil
 }
 
 func (c *Client) wbi(ctx context.Context, q url.Values) error {
-	var nav struct {
-		Code int `json:"code"`
-		Data struct {
-			Images struct {
-				Image string `json:"img_url"`
-				Sub   string `json:"sub_url"`
-			} `json:"wbi_img"`
-		} `json:"data"`
-	}
-	if err := c.request(ctx, Bilibili, http.MethodGet, "https://api.bilibili.com/x/web-interface/nav", "https://www.bilibili.com/", nil, &nav); err != nil {
-		return err
-	}
-	key := func(raw string) string {
-		u, err := url.Parse(raw)
-		if err != nil {
-			return ""
+	now := time.Now()
+	c.biliMu.Lock()
+	mixin := c.wbiMixin
+	valid := mixin != "" && now.Before(c.wbiExpires)
+	c.biliMu.Unlock()
+	if !valid {
+		var nav struct {
+			Code int `json:"code"`
+			Data struct {
+				Images struct {
+					Image string `json:"img_url"`
+					Sub   string `json:"sub_url"`
+				} `json:"wbi_img"`
+			} `json:"data"`
 		}
-		base := path.Base(u.Path)
-		return strings.TrimSuffix(base, path.Ext(base))
+		if err := c.request(ctx, Bilibili, http.MethodGet, "https://api.bilibili.com/x/web-interface/nav", "https://www.bilibili.com/", nil, &nav); err != nil {
+			return err
+		}
+		key := func(raw string) string {
+			u, err := url.Parse(raw)
+			if err != nil {
+				return ""
+			}
+			base := path.Base(u.Path)
+			return strings.TrimSuffix(base, path.Ext(base))
+		}
+		source := key(nav.Data.Images.Image) + key(nav.Data.Images.Sub)
+		if len(source) < 64 {
+			return errors.New("B 站未返回请求签名参数")
+		}
+		table := []int{46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52}
+		buf := make([]byte, 32)
+		for i, n := range table[:32] {
+			buf[i] = source[n]
+		}
+		mixin = string(buf)
+		c.biliMu.Lock()
+		c.wbiMixin = mixin
+		c.wbiExpires = now.Add(10 * time.Minute)
+		c.biliMu.Unlock()
 	}
-	source := key(nav.Data.Images.Image) + key(nav.Data.Images.Sub)
-	if len(source) < 64 {
-		return errors.New("B 站未返回请求签名参数")
-	}
-	table := []int{46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52}
-	mixin := make([]byte, 32)
-	for i, n := range table[:32] {
-		mixin[i] = source[n]
-	}
-	q.Set("wts", strconv.FormatInt(time.Now().Unix(), 10))
+	q.Set("wts", strconv.FormatInt(now.Unix(), 10))
 	for k, values := range q {
 		for i, v := range values {
 			values[i] = strings.Map(func(r rune) rune {
@@ -276,7 +293,7 @@ func (c *Client) wbi(ctx context.Context, q url.Values) error {
 		q[k] = values
 	}
 	canonical := strings.ReplaceAll(q.Encode(), "+", "%20")
-	sum := md5.Sum([]byte(canonical + string(mixin)))
+	sum := md5.Sum([]byte(canonical + mixin))
 	q.Set("w_rid", hex.EncodeToString(sum[:]))
 	return nil
 }

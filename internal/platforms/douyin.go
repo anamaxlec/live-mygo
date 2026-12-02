@@ -113,6 +113,75 @@ func (c *Client) douyinCookie(ctx context.Context) (string, error) {
 	}
 	return c.douyinVisitor, nil
 }
+func isDouyinRateLimit(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "HTTP 444")
+}
+
+func (c *Client) douyinEnter(ctx context.Context, id, cookie string) (douyinPageState, error) {
+	var state douyinPageState
+	q := url.Values{
+		"aid":              {"6383"},
+		"app_name":         {"douyin_web"},
+		"live_id":          {"1"},
+		"device_platform":  {"web"},
+		"language":         {"zh-CN"},
+		"enter_from":       {"web_live"},
+		"cookie_enabled":   {"true"},
+		"screen_width":     {"1920"},
+		"screen_height":    {"1080"},
+		"browser_language": {"zh-CN"},
+		"browser_platform": {"Win32"},
+		"browser_name":     {"Chrome"},
+		"browser_version":  {"125.0.0.0"},
+		"web_rid":          {id},
+	}
+	data, err := c.page(ctx, "https://live.douyin.com/webcast/room/web/enter/?"+q.Encode(), "https://live.douyin.com/"+url.PathEscape(id), douyinUA, cookie)
+	if err != nil {
+		if isDouyinRateLimit(err) {
+			return state, errors.New("抖音访问受限（HTTP 444），请稍后重试或在账号设置中登录")
+		}
+		return state, err
+	}
+	var resp struct {
+		Code int `json:"status_code"`
+		Data struct {
+			EnterRoomID string       `json:"enter_room_id"`
+			Rooms       []douyinRoom `json:"data"`
+			User        struct {
+				Nick string `json:"nickname"`
+			} `json:"user"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(data, &resp) != nil {
+		return state, errors.New("抖音房间接口返回了不可解析的数据")
+	}
+	if resp.Code == 444 {
+		return state, errors.New("抖音访问受限（code 444），请稍后重试或在账号设置中登录")
+	}
+	if resp.Code != 0 {
+		return state, fmt.Errorf("抖音房间接口访问受限（code %d），请稍后重试", resp.Code)
+	}
+	if len(resp.Data.Rooms) == 0 {
+		return state, errors.New("未找到抖音直播间")
+	}
+	room := resp.Data.Rooms[0]
+	roomID := room.ID
+	if roomID == "" {
+		roomID = resp.Data.EnterRoomID
+	}
+	if roomID == "" {
+		return state, errors.New("未找到抖音直播间")
+	}
+	if room.Owner.Nick == "" {
+		room.Owner.Nick = resp.Data.User.Nick
+	}
+	state.RoomStore.Info.ID = roomID
+	state.RoomStore.Info.WebID = id
+	state.RoomStore.Info.Room = room
+	state.RoomStore.Info.Anchor.Nick = resp.Data.User.Nick
+	return state, nil
+}
+
 func (c *Client) douyinPage(ctx context.Context, id string) (douyinPageState, string, error) {
 	var state douyinPageState
 	cookie, err := c.douyinCookie(ctx)
@@ -121,12 +190,21 @@ func (c *Client) douyinPage(ctx context.Context, id string) (douyinPageState, st
 	}
 	html, err := c.page(ctx, "https://live.douyin.com/"+url.PathEscape(id), "https://live.douyin.com/", douyinUA, cookie)
 	if err != nil {
+		if isDouyinRateLimit(err) {
+			return state, "", errors.New("抖音访问受限（HTTP 444），请稍后重试或在账号设置中登录")
+		}
+		if fallback, ferr := c.douyinEnter(ctx, id, cookie); ferr == nil {
+			return fallback, cookie, nil
+		}
 		return state, "", err
 	}
-	if err = flightValue(html, "state", &state); err != nil {
-		return state, "", fmt.Errorf("抖音房间资料不可用，请稍后重试")
-	}
-	if state.RoomStore.Info.ID == "" {
+	if err = flightValue(html, "state", &state); err != nil || state.RoomStore.Info.ID == "" {
+		if fallback, ferr := c.douyinEnter(ctx, id, cookie); ferr == nil {
+			return fallback, cookie, nil
+		}
+		if err != nil {
+			return state, "", fmt.Errorf("抖音房间资料不可用，请稍后重试")
+		}
 		return state, "", fmt.Errorf("未找到抖音直播间")
 	}
 	if state.RoomStore.Info.Room.Owner.Nick == "" {
@@ -146,7 +224,8 @@ func (c *Client) douyin(ctx context.Context, id string, quality int, route ...st
 	s := &Stream{Room: r.room(id)}
 	type entry struct {
 		Quality
-		FLV, HLS string
+		FLV, HLS             string
+		BackupFLV, BackupHLS string
 	}
 	var entries []entry
 	var core struct {
@@ -155,20 +234,32 @@ func (c *Client) douyin(ctx context.Context, id string, quality int, route ...st
 				FLV string `json:"flv"`
 				HLS string `json:"hls"`
 			} `json:"main"`
+			Backup struct {
+				FLV string `json:"flv"`
+				HLS string `json:"hls"`
+			} `json:"backup"`
 		} `json:"data"`
 	}
 	if json.Unmarshal([]byte(r.Stream.Core.Pull.Data), &core) == nil {
 		for _, q := range r.Stream.Core.Pull.Options.Qualities {
 			line := core.Data[q.Key]
-			if line.Main.FLV != "" || line.Main.HLS != "" {
-				entries = append(entries, entry{Quality{q.Level, q.Name}, line.Main.FLV, line.Main.HLS})
+			flv, hls := line.Main.FLV, line.Main.HLS
+			backupFLV, backupHLS := line.Backup.FLV, line.Backup.HLS
+			if flv == "" {
+				flv, backupFLV = backupFLV, ""
+			}
+			if hls == "" {
+				hls, backupHLS = backupHLS, ""
+			}
+			if flv != "" || hls != "" {
+				entries = append(entries, entry{Quality: Quality{q.Level, q.Name}, FLV: flv, HLS: hls, BackupFLV: backupFLV, BackupHLS: backupHLS})
 			}
 		}
 	}
 	if len(entries) == 0 {
 		for i, key := range []string{"SD2", "SD1", "HD1", "FULL_HD1"} {
 			if r.Stream.FLV[key] != "" || r.Stream.HLS[key] != "" {
-				entries = append(entries, entry{Quality{i + 1, []string{"标清", "高清", "超清", "原画"}[i]}, r.Stream.FLV[key], r.Stream.HLS[key]})
+				entries = append(entries, entry{Quality: Quality{i + 1, []string{"标清", "高清", "超清", "原画"}[i]}, FLV: r.Stream.FLV[key], HLS: r.Stream.HLS[key]})
 			}
 		}
 	}
@@ -184,9 +275,17 @@ func (c *Client) douyin(ctx context.Context, id string, quality int, route ...st
 		}
 	}
 	s.QualityID = selected.ID
-	for _, line := range []struct{ ID, URL, Format string }{{"flv", selected.FLV, "FLV"}, {"hls", selected.HLS, "HLS"}} {
-		if line.URL != "" {
-			s.Sources = append(s.Sources, Source{ID: line.ID, Name: line.Format, Format: line.Format, URL: line.URL, Headers: map[string]string{"User-Agent": douyinUA, "Referer": "https://live.douyin.com/"}})
+	headers := map[string]string{"User-Agent": douyinUA, "Referer": "https://live.douyin.com/"}
+	seenURLs := map[string]bool{}
+	for _, line := range []struct{ ID, Name, URL, Format string }{
+		{"flv", "FLV", selected.FLV, "FLV"},
+		{"hls", "HLS", selected.HLS, "HLS"},
+		{"flv-backup", "FLV 备用", selected.BackupFLV, "FLV"},
+		{"hls-backup", "HLS 备用", selected.BackupHLS, "HLS"},
+	} {
+		if line.URL != "" && !seenURLs[line.URL] {
+			seenURLs[line.URL] = true
+			s.Sources = append(s.Sources, Source{ID: line.ID, Name: line.Name, Format: line.Format, URL: line.URL, Headers: headers})
 		}
 	}
 	if len(route) == 0 || !s.SelectSource(route[0]) {
@@ -202,9 +301,15 @@ func (c *Client) douyinCatalog(ctx context.Context, page int) (Catalog, error) {
 	q := url.Values{"aid": {"6383"}, "app_name": {"douyin_web"}, "need_map": {"1"}, "is_draw": {"1"}, "inner_from_drawer": {"0"}, "enter_source": {"web_homepage_hot_web_live_card"}, "source_key": {"web_homepage_hot_web_live_card"}}
 	data, err := c.page(ctx, "https://live.douyin.com/webcast/feed/?"+q.Encode(), "https://live.douyin.com/", douyinUA, cookie)
 	if err != nil {
+		if isDouyinRateLimit(err) {
+			return Catalog{}, errors.New("抖音访问受限（HTTP 444），请稍后重试或在账号设置中登录")
+		}
 		return Catalog{}, err
 	}
 	var response struct {
+		Extra struct {
+			HasMore bool `json:"has_more"`
+		} `json:"extra"`
 		Data []struct {
 			WebID string     `json:"web_rid"`
 			Room  douyinRoom `json:"data"`
@@ -226,5 +331,6 @@ func (c *Client) douyinCatalog(ctx context.Context, page int) (Catalog, error) {
 			out.Rooms = append(out.Rooms, r)
 		}
 	}
+	out.HasMore = response.Extra.HasMore && len(out.Rooms) > 0
 	return out, nil
 }

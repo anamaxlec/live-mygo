@@ -62,9 +62,12 @@ func (c *Client) huyaSearch(ctx context.Context, query string, page int) (Catalo
 	}
 	result := r.Response.Rooms
 	out := Catalog{HasMore: page*30 < result.Found}
+	seen := map[string]bool{}
 	for _, v := range result.Docs {
-		if v.ID != "" {
-			out.Rooms = append(out.Rooms, Room{Platform: Huya, ID: string(v.ID), Title: v.Title, Anchor: v.Anchor, Cover: v.Cover, Live: true})
+		id := strings.TrimSpace(string(v.ID))
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out.Rooms = append(out.Rooms, Room{Platform: Huya, ID: id, Title: v.Title, Anchor: v.Anchor, Cover: v.Cover, Live: true})
 		}
 	}
 	return out, nil

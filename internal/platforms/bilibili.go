@@ -74,7 +74,30 @@ func (c *Client) bilibili(ctx context.Context, id string, quality int, route ...
 	if quality < 0 {
 		quality = 10000
 	}
-	q := url.Values{"room_id": {id}, "protocol": {"0,1"}, "format": {"0,1,2"}, "codec": {"0"}, "platform": {"web"}, "qn": {strconv.Itoa(quality)}, "ptype": {"8"}}
+	_, _ = c.biliGuest(ctx)
+	var anchorCh chan string
+	var metaCancel context.CancelFunc
+	if detail.Data.UID > 0 {
+		anchorCh = make(chan string, 1)
+		var metaCtx context.Context
+		metaCtx, metaCancel = context.WithTimeout(ctx, 2*time.Second)
+		defer metaCancel()
+		go func(uid int64) {
+			var owner struct {
+				Data struct {
+					Info struct {
+						Name string `json:"uname"`
+					} `json:"info"`
+				} `json:"data"`
+			}
+			if c.request(metaCtx, Bilibili, http.MethodGet, "https://api.live.bilibili.com/live_user/v1/Master/info?uid="+strconv.FormatInt(uid, 10), ref, nil, &owner) == nil {
+				anchorCh <- owner.Data.Info.Name
+				return
+			}
+			anchorCh <- ""
+		}(detail.Data.UID)
+	}
+	q := url.Values{"room_id": {id}, "protocol": {"0,1"}, "format": {"0,1,2"}, "codec": {"0,1"}, "platform": {"web"}, "qn": {strconv.Itoa(quality)}, "ptype": {"8"}}
 	var play biliPlay
 	if err := c.request(ctx, Bilibili, http.MethodGet, "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?"+q.Encode(), ref, nil, &play); err != nil {
 		return nil, err
@@ -91,19 +114,8 @@ func (c *Client) bilibili(ctx context.Context, id string, quality int, route ...
 		cover = detail.Data.Keyframe
 	}
 	stream.Room = Room{Platform: Bilibili, ID: id, Title: detail.Data.Title, Live: true, Cover: cover, Category: detail.Data.Category}
-	if detail.Data.UID > 0 {
-		metaCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		var owner struct {
-			Data struct {
-				Info struct {
-					Name string `json:"uname"`
-				} `json:"info"`
-			} `json:"data"`
-		}
-		if c.request(metaCtx, Bilibili, http.MethodGet, "https://api.live.bilibili.com/live_user/v1/Master/info?uid="+strconv.FormatInt(detail.Data.UID, 10), ref, nil, &owner) == nil {
-			stream.Room.Anchor = owner.Data.Info.Name
-		}
-		cancel()
+	if anchorCh != nil {
+		stream.Room.Anchor = <-anchorCh
 	}
 	for i := range stream.Sources {
 		stream.Sources[i].Headers, err = c.mediaHeaders(Bilibili, stream.Sources[i].URL, "https://live.bilibili.com/"+id)
@@ -123,7 +135,7 @@ func parseBiliPlay(play biliPlay) (*Stream, error) {
 		codec       biliCodec
 		score       int
 	}
-	var candidates []candidate
+	var avcCandidates, hevcCandidates []candidate
 	names := map[int]string{}
 	p := play.Data.PlayURLInfo.PlayURL
 	for _, d := range p.Descriptions {
@@ -132,7 +144,9 @@ func parseBiliPlay(play biliPlay) (*Stream, error) {
 	for _, s := range p.Streams {
 		for _, f := range s.Formats {
 			for _, co := range f.Codecs {
-				if co.Name != "avc" && co.Name != "" {
+				isAVC := co.Name == "avc" || co.Name == ""
+				isHEVC := co.Name == "hevc"
+				if !isAVC && !isHEVC {
 					continue
 				}
 				for _, u := range co.URLs {
@@ -151,13 +165,22 @@ func parseBiliPlay(play biliPlay) (*Stream, error) {
 					if parsed.Scheme != "https" {
 						score++
 					}
-					candidates = append(candidates, candidate{raw, f.Name, co, score})
+					item := candidate{raw, f.Name, co, score}
+					if isAVC {
+						avcCandidates = append(avcCandidates, item)
+					} else {
+						hevcCandidates = append(hevcCandidates, item)
+					}
 				}
 			}
 		}
 	}
+	candidates := avcCandidates
 	if len(candidates) == 0 {
-		return nil, errors.New("B 站未返回可播放的 H.264 直播流；可在账号设置中登录后重试")
+		candidates = hevcCandidates
+	}
+	if len(candidates) == 0 {
+		return nil, errors.New("B 站未返回可播放的直播流；可在账号设置中登录后重试")
 	}
 	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].score < candidates[j].score })
 	chosen := candidates[0]

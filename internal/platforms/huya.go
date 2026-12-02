@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const huyaUA = "HYSDK(Windows, 30000002)_APP(pc_exe&7060000&official)_SDK(trans&2.32.3.5646)"
+const huyaUA = "HYSDK(Windows, 30000002)_APP(pc_exe&7100004&official)_SDK(trans&2.40.0.6448)"
 
 type huyaLine struct {
 	Channel int64  `json:"lChannelId"`
@@ -22,6 +22,8 @@ type huyaLine struct {
 	Stream  string `json:"sStreamName"`
 	URL     string `json:"sFlvUrl"`
 	Anti    string `json:"sFlvAntiCode"`
+	HLSURL  string `json:"sHlsUrl"`
+	HLSAnti string `json:"sHlsAntiCode"`
 	UID     int64  `json:"lPresenterUid"`
 }
 type huyaProfile struct {
@@ -71,10 +73,24 @@ func (c *Client) huya(ctx context.Context, id string, quality int, route ...stri
 	if err = json.Unmarshal([]byte(profile.Data.Live.BitRates), &rates); err != nil {
 		return nil, fmt.Errorf("虎牙未返回清晰度信息")
 	}
+	seenRates := map[int]bool{}
+	var fallbackRates []Quality
 	for _, q := range rates {
-		if !strings.Contains(q.Name, "HDR") {
-			s.Qualities = append(s.Qualities, Quality{ID: q.ID, Name: q.Name})
+		name := strings.TrimSpace(q.Name)
+		if name == "" || strings.Contains(name, "HDR") || seenRates[q.ID] {
+			continue
 		}
+		seenRates[q.ID] = true
+		item := Quality{ID: q.ID, Name: name}
+		fallbackRates = append(fallbackRates, item)
+		// 虎牙 4K 档位需要 VIP 会员凭据，未登录/非 VIP 下直接选择会取流失败。
+		if strings.EqualFold(name, "4K") {
+			continue
+		}
+		s.Qualities = append(s.Qualities, item)
+	}
+	if len(s.Qualities) == 0 {
+		s.Qualities = fallbackRates
 	}
 	if len(s.Qualities) == 0 {
 		return nil, fmt.Errorf("虎牙未返回可用清晰度")
@@ -86,30 +102,60 @@ func (c *Client) huya(ctx context.Context, id string, quality int, route ...stri
 		}
 	}
 	tokens := map[string]string{}
+	seenSources := map[string]bool{}
+	var lastErr error
 	for _, line := range profile.Data.Stream.Lines {
-		if line.URL == "" || line.Stream == "" {
+		baseURL := strings.TrimSpace(line.URL)
+		ext, format := "flv", "FLV"
+		if baseURL == "" {
+			baseURL = strings.TrimSpace(line.HLSURL)
+			ext, format = "m3u8", "HLS"
+		}
+		streamName := strings.TrimSpace(line.Stream)
+		if baseURL == "" || streamName == "" {
 			continue
 		}
-		anti := tokens[line.Stream]
+		anti := tokens[streamName]
 		if anti == "" {
-			anti, err = c.huyaToken(ctx, line.Stream)
+			anti, err = c.huyaToken(ctx, streamName)
 			if err != nil {
-				return nil, err
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				lastErr = err
+				continue
 			}
-			tokens[line.Stream] = anti
+			tokens[streamName] = anti
 		}
-		query, err := huyaAnti(line.Stream, line.UID, anti, time.Now())
+		query, err := huyaAnti(streamName, line.UID, anti, time.Now())
 		if err != nil {
-			return nil, err
+			lastErr = err
+			continue
 		}
 		if s.QualityID > 0 {
 			query.Set("ratio", strconv.Itoa(s.QualityID))
 		}
 		query.Set("codec", "264")
-		raw := strings.Replace(line.URL, "http:", "https:", 1) + "/" + line.Stream + ".flv?" + query.Encode()
-		s.Sources = append(s.Sources, Source{ID: line.Name, Name: "线路 " + strconv.Itoa(len(s.Sources)+1), Format: "FLV", URL: raw, Headers: map[string]string{"User-Agent": huyaUA, "Referer": "https://www.huya.com/"}})
+		raw := strings.TrimRight(strings.Replace(baseURL, "http:", "https:", 1), "/") + "/" + streamName + "." + ext + "?" + query.Encode()
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Hostname() == "" || parsed.Scheme != "https" && parsed.Scheme != "http" {
+			lastErr = fmt.Errorf("虎牙返回了无效线路地址")
+			continue
+		}
+		sourceID := line.Name
+		if sourceID == "" {
+			sourceID = fmt.Sprintf("cdn-%d", len(s.Sources)+1)
+		}
+		if seenSources[sourceID] {
+			continue
+		}
+		seenSources[sourceID] = true
+		s.Sources = append(s.Sources, Source{ID: sourceID, Name: "线路 " + strconv.Itoa(len(s.Sources)+1), Format: format, URL: raw, Headers: map[string]string{"User-Agent": huyaUA, "Referer": "https://www.huya.com/"}})
 	}
 	if len(s.Sources) == 0 {
+		if lastErr != nil {
+			return nil, lastErr
+		}
 		return nil, fmt.Errorf("虎牙未返回可播放线路")
 	}
 	selected := s.Sources[0].ID

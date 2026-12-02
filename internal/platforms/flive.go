@@ -16,7 +16,7 @@ import (
 )
 
 const flivePage = "https://flive.dpdns.org/f1"
-const fliveChannelsURL = "https://cdn.flive.dpdns.org/channels.json"
+const fliveChannelsURL = "https://cdn.flive.cc.cd/channels.json"
 
 type fliveChannel struct {
 	ID       json.Number `json:"id"`
@@ -26,8 +26,24 @@ type fliveChannel struct {
 	Provider string      `json:"provider"`
 }
 
+func fliveCleanTitle(title string) string {
+	title = strings.TrimSpace(title)
+	for {
+		trimmed := title
+		for _, prefix := range []string{"[Embed]", "[MGP]"} {
+			if strings.HasPrefix(trimmed, prefix) {
+				trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+			}
+		}
+		if trimmed == title {
+			return title
+		}
+		title = trimmed
+	}
+}
+
 func (r fliveChannel) room() Room {
-	return Room{Platform: FLive, ID: string(r.ID), Title: strings.TrimSpace(strings.TrimPrefix(r.Title, "[Embed]")), Anchor: "F1 Live", Category: "F1", Live: r.Status == "online"}
+	return Room{Platform: FLive, ID: string(r.ID), Title: fliveCleanTitle(r.Title), Anchor: "F1 Live", Category: "F1", Live: r.Status == "online"}
 }
 
 func (c *Client) fliveChannels(ctx context.Context) ([]fliveChannel, error) {
@@ -57,7 +73,7 @@ func (c *Client) fliveCatalog(ctx context.Context, query string) (Catalog, error
 }
 
 func fliveFamily(title string) string {
-	title = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(title, "[Embed]")))
+	title = strings.ToLower(fliveCleanTitle(title))
 	for _, suffix := range []string{" uhd", " fhd", " 4k", " hd", " [uk]"} {
 		title = strings.TrimSuffix(title, suffix)
 	}
@@ -96,7 +112,7 @@ func (c *Client) flive(ctx context.Context, id string, quality int, route ...str
 	s := &Stream{Room: room.room(), SourceID: string(selected.ID)}
 	for _, ch := range channels {
 		if fliveFamily(ch.Title) == family {
-			s.Sources = append(s.Sources, Source{ID: string(ch.ID), Name: fmt.Sprintf("%s · 线路 %d", strings.TrimSpace(strings.TrimPrefix(ch.Title, "[Embed]")), len(s.Sources)+1), Format: "HLS"})
+			s.Sources = append(s.Sources, Source{ID: string(ch.ID), Name: fmt.Sprintf("%s · 线路 %d", fliveCleanTitle(ch.Title), len(s.Sources)+1), Format: "HLS"})
 		}
 	}
 	target, referer, playlist, err := c.flivePlaylist(ctx, selected.URI, flivePage, 0)

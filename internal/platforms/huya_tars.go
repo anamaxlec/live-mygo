@@ -208,7 +208,7 @@ func (c *Client) huyaToken(ctx context.Context, stream string) (string, error) {
 	user.number(0, 0)
 	user.str(1, "")
 	user.str(2, "")
-	user.str(3, "pc_exe&7060000&official")
+	user.str(3, "pc_exe&7100004&official")
 	user.str(4, "")
 	user.number(5, 0)
 	request.str(0, "")

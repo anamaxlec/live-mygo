@@ -46,6 +46,15 @@ func TestBilibiliUsesActualQualityAndAvcStream(t *testing.T) {
 	if s.QualityID != 250 || s.URL != "https://cdn.example/avc.flv?token=x" || len(s.Qualities) != 2 {
 		t.Fatalf("错误取流结果：%+v", s)
 	}
+	hevcOnly := `{"data":{"playurl_info":{"playurl":{"g_qn_desc":[{"qn":20000,"desc":"4K"}],"stream":[{"format":[{"format_name":"fmp4","codec":[{"codec_name":"hevc","current_qn":20000,"accept_qn":[20000],"base_url":"/hevc.m3u8","url_info":[{"host":"https://cdn.example","extra":"?token=y"}]}]}]}]}}}}`
+	var hevcResp biliPlay
+	if err := json.Unmarshal([]byte(hevcOnly), &hevcResp); err != nil {
+		t.Fatal(err)
+	}
+	hevcStream, err := parseBiliPlay(hevcResp)
+	if err != nil || hevcStream.QualityID != 20000 || hevcStream.URL != "https://cdn.example/hevc.m3u8?token=y" || len(hevcStream.Sources) != 1 || hevcStream.Sources[0].Format != "HLS" {
+		t.Fatalf("无 AVC 时未回退 HEVC：%+v %v", hevcStream, err)
+	}
 }
 
 func TestDouyuSigningUsesMD5AndCanCancel(t *testing.T) {

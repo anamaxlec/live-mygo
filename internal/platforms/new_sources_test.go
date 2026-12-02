@@ -16,6 +16,7 @@ func TestNewSourceLinksAndQieSignature(t *testing.T) {
 		ID       string
 	}{
 		{"https://live.douyin.com/172066210996", Douyin, "172066210996"},
+		{"https://live.douyin.com/172066210996.", Douyin, "172066210996"},
 		{"https://www.qie.tv/10208562", Qie, "10208562"},
 		{"https://live.qq.com/10208562", Qie, "10208562"},
 	} {
@@ -200,5 +201,54 @@ func TestQieLoginAndQualityUseOfficialResponse(t *testing.T) {
 	}
 	if s.Headers["Cookie"] != "" || s.Headers["Token"] != "" {
 		t.Fatal("账号凭据被附加到视频 CDN")
+	}
+}
+
+func TestDouyinFallsBackToEnterAPIAndUsesBackupSources(t *testing.T) {
+	c := NewClient(nil)
+	c.HTTP.Transport = chatTestTransport(func(req *http.Request) (*http.Response, error) {
+		header := make(http.Header)
+		switch {
+		case req.URL.Host == "ttwid.bytedance.com":
+			header.Set("Set-Cookie", "ttwid=anonymous-test; Domain=.douyin.com; Path=/; Secure")
+			return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		case req.URL.Path == "/123":
+			return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(`<html>no flight state</html>`))}, nil
+		case req.URL.Path == "/webcast/room/web/enter/":
+			sd := `{"data":{"origin":{"main":{"flv":"https://cdn.example.com/main.flv","hls":"https://cdn.example.com/main.m3u8"},"backup":{"flv":"https://bak.example.com/bak.flv"}}}}`
+			payload, _ := json.Marshal(map[string]any{
+				"status_code": 0,
+				"data": map[string]any{
+					"enter_room_id": "777",
+					"user":          map[string]any{"nickname": "主播甲"},
+					"data": []any{map[string]any{
+						"id_str": "777",
+						"title":  "回退测试",
+						"status": 2,
+						"stream_url": map[string]any{
+							"live_core_sdk_data": map[string]any{
+								"pull_data": map[string]any{
+									"stream_data": sd,
+									"options": map[string]any{
+										"qualities": []any{map[string]any{"name": "原画", "sdk_key": "origin", "level": 4}},
+									},
+								},
+							},
+						},
+					}},
+				},
+			})
+			return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(string(payload)))}, nil
+		default:
+			t.Fatalf("意外请求：%s", req.URL)
+			return nil, nil
+		}
+	})
+	s, err := c.Resolve(context.Background(), Douyin, "123", -1)
+	if err != nil || s.Room.Anchor != "主播甲" || s.URL != "https://cdn.example.com/main.flv" || len(s.Sources) != 3 {
+		t.Fatalf("抖音 enter 回退或备用流失败：%+v %v", s, err)
+	}
+	if !s.SelectSource("flv-backup") || s.URL != "https://bak.example.com/bak.flv" {
+		t.Fatalf("未能切换至备用 FLV 线路：%+v", s)
 	}
 }

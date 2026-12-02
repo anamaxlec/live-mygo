@@ -139,10 +139,21 @@ type SessionCookies interface {
 type Client struct {
 	HTTP               *http.Client
 	Cookies            SessionCookies
+	biliMu             sync.Mutex
 	guestBili          string
+	wbiMixin           string
+	wbiExpires         time.Time
 	douyuCompatibility atomic.Bool
+	douyuMu            sync.Mutex
+	douyuEnc           *douyuEncryption
 	visitorMu          sync.Mutex
 	douyinVisitor      string
+}
+
+func (c *Client) biliGuestCookie() string {
+	c.biliMu.Lock()
+	defer c.biliMu.Unlock()
+	return c.guestBili
 }
 
 func NewClient(cookies SessionCookies) *Client {
@@ -171,7 +182,7 @@ func ParseRoom(p Platform, input string) (Platform, string, error) {
 		}
 		host := strings.ToLower(u.Hostname())
 		switch {
-		case host == "flive.dpdns.org":
+		case host == "flive.dpdns.org" || host == "flive.cc.cd":
 			p = FLive
 			if u.Path == "/player" {
 				input = u.Query().Get("channelId")
@@ -200,6 +211,9 @@ func ParseRoom(p Platform, input string) (Platform, string, error) {
 	}
 	if p != Bilibili && p != Douyu && p != Huya && p != Douyin && p != Qie && p != FLive {
 		return p, "", errors.New("不支持的平台")
+	}
+	if p == Douyin {
+		input = strings.TrimSuffix(input, ".")
 	}
 	if (p == Bilibili || p == Qie || p == FLive) && !numeric.MatchString(input) || (p == Douyu || p == Huya || p == Douyin) && !roomAlias.MatchString(input) {
 		return p, "", errors.New("请输入房间号或直播间链接")
@@ -263,12 +277,14 @@ func (c *Client) request(ctx context.Context, p Platform, method, target, refere
 			}
 		}
 	}
-	if p == Bilibili && c.guestBili != "" && !strings.Contains(req.Header.Get("Cookie"), "buvid3=") {
-		cookie := req.Header.Get("Cookie")
-		if cookie != "" {
-			cookie += "; "
+	if p == Bilibili && !strings.Contains(req.Header.Get("Cookie"), "buvid3=") {
+		if guest := c.biliGuestCookie(); guest != "" {
+			cookie := req.Header.Get("Cookie")
+			if cookie != "" {
+				cookie += "; "
+			}
+			req.Header.Set("Cookie", cookie+guest)
 		}
-		req.Header.Set("Cookie", cookie+c.guestBili)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

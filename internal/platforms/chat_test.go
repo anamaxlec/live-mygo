@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"testing"
+
+	"github.com/andybalholm/brotli"
 )
 
 func TestBiliChatCompressedAndConcatenated(t *testing.T) {
@@ -25,6 +27,16 @@ func TestBiliChatCompressedAndConcatenated(t *testing.T) {
 	rest, err = decodeBili(append(rest, packet[7:]...), 0, func(v ChatMessage) { messages = append(messages, v) }, func() {})
 	if err != nil || len(rest) != 0 || len(messages) != 2 || messages[0].Text != "你好，直播" || messages[0].User != "观众" {
 		t.Fatalf("压缩弹幕解析错误：%+v %v", messages, err)
+	}
+	var brBuf bytes.Buffer
+	bw := brotli.NewWriter(&brBuf)
+	bw.Write(plain)
+	bw.Close()
+	brPacket := biliPacket(brBuf.Bytes(), 5)
+	binary.BigEndian.PutUint16(brPacket[6:], 3)
+	var brMessages []ChatMessage
+	if rest, err = decodeBili(brPacket, 0, func(v ChatMessage) { brMessages = append(brMessages, v) }, func() {}); err != nil || len(rest) != 0 || len(brMessages) != 1 || brMessages[0].Text != "你好，直播" {
+		t.Fatalf("Brotli 压缩弹幕解析错误：%+v %v", brMessages, err)
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/andybalholm/brotli"
 	"github.com/coder/websocket"
 )
 
@@ -64,7 +65,7 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 	if p == Huya {
 		return c.huyaChat(ctx, id, message, status)
 	}
-	target := "wss://danmuproxy.douyu.com:8506/"
+	targets := []string{"wss://danmuproxy.douyu.com:8506/"}
 	headers := http.Header{"User-Agent": {UserAgent}, "Origin": {"https://www.douyu.com"}}
 	var initial [][]byte
 	heartbeat := douyuPacket("type@=mrkl/")
@@ -93,26 +94,46 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 		if info.Code != 0 || info.Data.Token == "" {
 			return errors.New("平台暂未提供弹幕会话，可登录后重新连接")
 		}
-		host := "broadcastlv.chat.bilibili.com"
-		if len(info.Data.Hosts) > 0 {
-			host = info.Data.Hosts[0].Host
+		targets = nil
+		seenHosts := map[string]bool{}
+		addBiliTarget := func(host string, port int) {
 			if !strings.HasSuffix(host, ".bilibili.com") || strings.ContainsAny(host, "/:@") {
-				return errors.New("弹幕服务器地址无效")
+				return
 			}
-			if port := info.Data.Hosts[0].Port; port > 0 && port != 443 && port < 65536 {
-				host += ":" + strconv.Itoa(port)
+			endpoint := host
+			if port > 0 && port != 443 && port < 65536 {
+				endpoint += ":" + strconv.Itoa(port)
+			}
+			full := "wss://" + endpoint + "/sub"
+			if !seenHosts[full] {
+				seenHosts[full] = true
+				targets = append(targets, full)
 			}
 		}
-		target = "wss://" + host + "/sub"
+		for _, item := range info.Data.Hosts {
+			addBiliTarget(item.Host, item.Port)
+		}
+		if len(info.Data.Hosts) > 0 && len(targets) == 0 {
+			return errors.New("弹幕服务器地址无效")
+		}
+		addBiliTarget("broadcastlv.chat.bilibili.com", 443)
+		primaryHost := "broadcastlv.chat.bilibili.com"
+		if u, err := url.Parse(targets[0]); err == nil && u.Host != "" {
+			primaryHost = u.Host
+		}
 		headers.Set("Origin", "https://live.bilibili.com")
-		cookie := session.guestBili
+		cookie := session.biliGuestCookie()
 		if c.Cookies != nil {
-			saved, err := c.Cookies.Header(p, "https://"+host+"/sub")
+			saved, err := c.Cookies.Header(p, "https://"+primaryHost+"/sub")
 			if err != nil {
 				return err
 			}
 			if saved != "" {
-				cookie = saved + "; " + cookie
+				if cookie != "" {
+					cookie = saved + "; " + cookie
+				} else {
+					cookie = saved
+				}
 			}
 		}
 		if cookie != "" {
@@ -134,14 +155,14 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 		if _, err = rand.Read(queue[:]); err != nil {
 			return err
 		}
-		auth, _ := json.Marshal(map[string]any{"uid": uid, "roomid": room, "protover": 2, "buvid": buvid, "platform": "web", "type": 2, "key": info.Data.Token, "support_ack": true, "queue_uuid": hex.EncodeToString(queue[:]), "scene": "room"})
+		auth, _ := json.Marshal(map[string]any{"uid": uid, "roomid": room, "protover": 3, "buvid": buvid, "platform": "web", "type": 2, "key": info.Data.Token, "support_ack": true, "queue_uuid": hex.EncodeToString(queue[:]), "scene": "room"})
 		initial = [][]byte{biliPacket(auth, 7)}
 		heartbeat = biliPacket(nil, 2)
 	} else {
 		initial = [][]byte{douyuPacket("type@=loginreq/roomid@=" + id + "/"), douyuPacket("type@=joingroup/rid@=" + id + "/gid@=-9999/")}
 	}
 	status("正在连接")
-	conn, err := c.dialChat(ctx, p, target, headers)
+	conn, err := c.dialChat(ctx, p, targets, headers)
 	if err != nil {
 		return &ChatConnectionError{Cause: err}
 	}
@@ -211,8 +232,8 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 	}
 }
 
-// 对齐 Simple Live 的斗鱼候选列表与三秒握手超时，保持系统 TLS 验证。
-func (c *Client) dialChat(ctx context.Context, p Platform, target string, headers http.Header) (*websocket.Conn, error) {
+// 对齐 Simple Live 的斗鱼候选列表与三秒握手超时，保持系统 TLS 验证；B 站按 host_list 依次重试。
+func (c *Client) dialChat(ctx context.Context, p Platform, targets []string, headers http.Header) (*websocket.Conn, error) {
 	client := c.HTTP
 	if p == Douyu {
 		client = c.douyuChatClient()
@@ -220,14 +241,15 @@ func (c *Client) dialChat(ctx context.Context, p Platform, target string, header
 			defer client.CloseIdleConnections()
 		}
 	}
-	targets := []string{target}
-	timeout := 15 * time.Second
+	timeout := 5 * time.Second
 	if p == Douyu {
 		targets = nil
 		timeout = 3 * time.Second
 		for port := 8501; port <= 8506; port++ {
 			targets = append(targets, fmt.Sprintf("wss://danmuproxy.douyu.com:%d/", port))
 		}
+	} else if len(targets) <= 1 {
+		timeout = 15 * time.Second
 	}
 	var err error
 	for _, endpoint := range targets {
@@ -292,6 +314,15 @@ func decodeBili(data []byte, depth int, emit func(ChatMessage), ready func(), ac
 				}
 				plain, err := io.ReadAll(io.LimitReader(r, 4<<20+1))
 				r.Close()
+				if err != nil || len(plain) > 4<<20 {
+					return nil, errors.New("弹幕解压数据过大")
+				}
+				if _, err = decodeBili(plain, depth+1, emit, ready, acknowledge...); err != nil {
+					return nil, err
+				}
+			} else if version == 3 {
+				r := brotli.NewReader(bytes.NewReader(body))
+				plain, err := io.ReadAll(io.LimitReader(r, 4<<20+1))
 				if err != nil || len(plain) > 4<<20 {
 					return nil, errors.New("弹幕解压数据过大")
 				}

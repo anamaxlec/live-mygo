@@ -108,6 +108,9 @@ func (c *Client) douyinCategory(ctx context.Context, category Category, page int
 	q := url.Values{"aid": {"6383"}, "app_name": {"douyin_web"}, "live_id": {"1"}, "device_platform": {"web"}, "language": {"zh-CN"}, "enter_from": {"link_share"}, "cookie_enabled": {"true"}, "screen_width": {"1980"}, "screen_height": {"1080"}, "browser_language": {"zh-CN"}, "browser_platform": {"Win32"}, "browser_name": {"Edge"}, "browser_version": {"125.0.0.0"}, "browser_online": {"true"}, "count": {"15"}, "offset": {strconv.Itoa((max(1, page) - 1) * 15)}, "partition": {parts[0]}, "partition_type": {parts[1]}, "req_from": {"2"}}
 	data, err := c.douyinSigned(ctx, "https://live.douyin.com/webcast/web/partition/detail/room/v2/", q, douyinUA, cookie)
 	if err != nil {
+		if isDouyinRateLimit(err) {
+			return Catalog{}, errors.New("抖音访问受限（HTTP 444），请稍后重试或在账号设置中登录")
+		}
 		return Catalog{}, err
 	}
 	var result struct {
@@ -121,6 +124,9 @@ func (c *Client) douyinCategory(ctx context.Context, category Category, page int
 	}
 	if json.Unmarshal(data, &result) != nil {
 		return Catalog{}, errors.New("抖音分类返回了不可解析的数据")
+	}
+	if result.Code == 444 {
+		return Catalog{}, errors.New("抖音访问受限（code 444），请稍后重试或在账号设置中登录")
 	}
 	if result.Code != 0 {
 		return Catalog{}, fmt.Errorf("抖音分类请求失败（code %d）", result.Code)

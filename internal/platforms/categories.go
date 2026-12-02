@@ -95,6 +95,13 @@ func (c *Client) Categories(ctx context.Context, p Platform) ([]Category, error)
 
 func (c *Client) CategoryRooms(ctx context.Context, p Platform, category Category, page int) (Catalog, error) {
 	if category.ID == "" {
+		if p == Douyin {
+			// 平台页用支持 offset 的热门分区，首页 Feed 只作为首屏回退。
+			hot, err := c.douyinCategory(ctx, Category{ID: "720,1"}, page)
+			if page > 1 || ctx.Err() != nil || err == nil && len(hot.Rooms) > 0 {
+				return hot, err
+			}
+		}
 		return c.Recommend(ctx, p, page)
 	}
 	if p == Douyin {

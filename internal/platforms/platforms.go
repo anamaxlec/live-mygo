@@ -245,13 +245,22 @@ func (c *Client) Resolve(ctx context.Context, p Platform, id string, quality int
 }
 
 func (c *Client) request(ctx context.Context, p Platform, method, target, referer string, form url.Values, out any) error {
+	req, err := c.newRequest(ctx, p, method, target, referer, form)
+	if err != nil {
+		return err
+	}
+	_, err = c.requestJSON(req, p, out)
+	return err
+}
+
+func (c *Client) newRequest(ctx context.Context, p Platform, method, target, referer string, form url.Values) (*http.Request, error) {
 	var body io.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Referer", referer)
@@ -261,7 +270,7 @@ func (c *Client) request(ctx context.Context, p Platform, method, target, refere
 	if c.Cookies != nil {
 		cookie, e := c.Cookies.Header(p, target)
 		if e != nil {
-			return fmt.Errorf("读取本地账号失败：%w", e)
+			return nil, fmt.Errorf("读取本地账号失败：%w", e)
 		}
 		if cookie != "" {
 			req.Header.Set("Cookie", cookie)
@@ -277,30 +286,41 @@ func (c *Client) request(ctx context.Context, p Platform, method, target, refere
 			}
 		}
 	}
-	if p == Bilibili && !strings.Contains(req.Header.Get("Cookie"), "buvid3=") {
-		if guest := c.biliGuestCookie(); guest != "" {
-			cookie := req.Header.Get("Cookie")
-			if cookie != "" {
-				cookie += "; "
-			}
-			req.Header.Set("Cookie", cookie+guest)
-		}
+	if p == Bilibili {
+		addBiliGuestCookie(req, c.biliGuestCookie())
 	}
+	return req, nil
+}
+
+func addBiliGuestCookie(req *http.Request, guest string) {
+	if guest == "" {
+		return
+	}
+	if _, err := req.Cookie("buvid3"); err == nil {
+		return
+	}
+	if saved := req.Header.Get("Cookie"); saved != "" {
+		guest = saved + "; " + guest
+	}
+	req.Header.Set("Cookie", guest)
+}
+
+func (c *Client) requestJSON(req *http.Request, p Platform, out any) (*http.Response, error) {
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := req.Context().Err(); err != nil {
+			return nil, err
 		}
-		return fmt.Errorf("%s网络请求失败", p.Name())
+		return nil, fmt.Errorf("%s网络请求失败", p.Name())
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("%s接口返回 HTTP %d", p.Name(), resp.StatusCode)
+		return resp, fmt.Errorf("%s接口返回 HTTP %d", p.Name(), resp.StatusCode)
 	}
 	if err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
-		return fmt.Errorf("%s返回了无法解析的数据", p.Name())
+		return resp, fmt.Errorf("%s返回了无法解析的数据", p.Name())
 	}
-	return nil
+	return resp, nil
 }
 
 func (c *Client) mediaHeaders(p Platform, target, referer string) (map[string]string, error) {

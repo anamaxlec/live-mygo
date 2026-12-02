@@ -27,7 +27,7 @@ func (c *Client) Recommend(ctx context.Context, p Platform, page int) (Catalog, 
 		return c.fliveCatalog(ctx, "")
 	}
 	if p == Douyin {
-		return c.douyinCatalog(ctx, page)
+		return c.douyinCatalog(ctx)
 	}
 	if p == Qie {
 		return c.qieCatalog(ctx, "")
@@ -212,7 +212,8 @@ func (c *Client) biliGuest(ctx context.Context) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.Contains(header, "buvid3=") {
+		request := http.Request{Header: http.Header{"Cookie": {header}}}
+		if _, err := request.Cookie("buvid3"); err == nil {
 			return c, nil
 		}
 	}
@@ -233,7 +234,9 @@ func (c *Client) biliGuest(ctx context.Context) (*Client, error) {
 		return nil, errors.New("B 站游客会话初始化失败")
 	}
 	c.biliMu.Lock()
-	c.guestBili = "buvid3=" + response.Data.B3 + "; buvid4=" + response.Data.B4
+	if c.guestBili == "" {
+		c.guestBili = "buvid3=" + response.Data.B3 + "; buvid4=" + response.Data.B4
+	}
 	c.biliMu.Unlock()
 	return c, nil
 }

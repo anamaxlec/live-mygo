@@ -2,9 +2,9 @@ package platforms
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/coder/websocket"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,11 +13,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 type chatTestTransport func(*http.Request) (*http.Response, error)
 
 func (f chatTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type testCookiesByURL map[string]string
+
+func (cookies testCookiesByURL) Header(_ Platform, target string) (string, error) {
+	target, _, _ = strings.Cut(target, "?")
+	return cookies[target], nil
+}
 
 func TestDouyuFailoverUsesReferencesAndConfirmsSubscription(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -75,9 +84,16 @@ func TestBilibiliChatFailoverAcrossHostList(t *testing.T) {
 			return
 		}
 		defer conn.CloseNow()
-		_, _, err = conn.Read(ctx)
+		_, data, err := conn.Read(ctx)
 		if err != nil {
 			return
+		}
+		var auth struct {
+			UID   int64  `json:"uid"`
+			Buvid string `json:"buvid"`
+		}
+		if len(data) < 16 || json.Unmarshal(data[16:], &auth) != nil || auth.Buvid != "account-b3" || auth.UID != 42 {
+			t.Errorf("弹幕订阅应使用取 token 时的登录身份：%+v", auth)
 		}
 		conn.Write(ctx, websocket.MessageBinary, biliPacket([]byte(`{"code":0}`), 8))
 		conn.Write(ctx, websocket.MessageBinary, biliPacket([]byte(`{"cmd":"DANMU_MSG","info":[[0,1,25,16777215],"多节点成功",[7,"观众"]]}`), 5))
@@ -94,11 +110,20 @@ func TestBilibiliChatFailoverAcrossHostList(t *testing.T) {
 		case "/x/web-interface/nav":
 			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}`))}, nil
 		case "/xlive/web-room/v1/index/getDanmuInfo":
+			if cookie := r.Header.Get("Cookie"); cookie != "buvid3=account-b3; DedeUserID=42" {
+				t.Errorf("取 token 使用了错误的身份：%q", cookie)
+			}
 			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"code":0,"data":{"token":"tok","host_list":[{"host":"bad.chat.bilibili.com","wss_port":2245},{"host":"good.chat.bilibili.com","wss_port":443}]}}`))}, nil
 		case "/sub":
 			triedHosts = append(triedHosts, r.URL.Host)
 			if r.URL.Hostname() == "bad.chat.bilibili.com" {
+				if cookie := r.Header.Get("Cookie"); cookie != "node=first" {
+					t.Errorf("首选节点收到错误 Cookie：%q", cookie)
+				}
 				return nil, errors.New("connection refused")
+			}
+			if cookie := r.Header.Get("Cookie"); cookie != "node=second" {
+				t.Errorf("备用节点收到错误 Cookie：%q", cookie)
 			}
 			r.URL.Scheme = local.Scheme
 			r.URL.Host = local.Host
@@ -109,6 +134,15 @@ func TestBilibiliChatFailoverAcrossHostList(t *testing.T) {
 			return nil, nil
 		}
 	})}
+	if _, err := c.biliGuest(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.Cookies = testCookiesByURL{
+		"https://api.bilibili.com/": "buvid3=account-b3",
+		"https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo": "buvid3=account-b3; DedeUserID=42",
+		"https://bad.chat.bilibili.com:2245/sub":                             "node=first",
+		"https://good.chat.bilibili.com/sub":                                 "node=second",
+	}
 	ready, received := false, false
 	err := c.ListenChat(ctx, Bilibili, "6", func(m ChatMessage) { received = m.Text == "多节点成功"; cancel() }, func(s string) {
 		if s == "已连接" {

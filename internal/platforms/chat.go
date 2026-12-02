@@ -68,6 +68,7 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 	targets := []string{"wss://danmuproxy.douyu.com:8506/"}
 	headers := http.Header{"User-Agent": {UserAgent}, "Origin": {"https://www.douyu.com"}}
 	var initial [][]byte
+	var guestCookie string
 	heartbeat := douyuPacket("type@=mrkl/")
 	if p == Bilibili {
 		session, err := c.biliGuest(ctx)
@@ -88,7 +89,12 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 				} `json:"host_list"`
 			} `json:"data"`
 		}
-		if err = session.request(ctx, p, http.MethodGet, "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo?"+q.Encode(), "https://live.bilibili.com/", nil, &info); err != nil {
+		request, err := session.newRequest(ctx, p, http.MethodGet, "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo?"+q.Encode(), "https://live.bilibili.com/", nil)
+		if err != nil {
+			return err
+		}
+		response, err := session.requestJSON(request, p, &info)
+		if err != nil {
 			return err
 		}
 		if info.Code != 0 || info.Data.Token == "" {
@@ -97,14 +103,16 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 		targets = nil
 		seenHosts := map[string]bool{}
 		addBiliTarget := func(host string, port int) {
-			if !strings.HasSuffix(host, ".bilibili.com") || strings.ContainsAny(host, "/:@") {
+			host = strings.ToLower(host)
+			u, err := url.Parse("wss://" + host)
+			if err != nil || u.Hostname() != host || !strings.HasSuffix(host, ".bilibili.com") {
 				return
 			}
-			endpoint := host
 			if port > 0 && port != 443 && port < 65536 {
-				endpoint += ":" + strconv.Itoa(port)
+				u.Host += ":" + strconv.Itoa(port)
 			}
-			full := "wss://" + endpoint + "/sub"
+			u.Path = "/sub"
+			full := u.String()
 			if !seenHosts[full] {
 				seenHosts[full] = true
 				targets = append(targets, full)
@@ -117,38 +125,23 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 			return errors.New("弹幕服务器地址无效")
 		}
 		addBiliTarget("broadcastlv.chat.bilibili.com", 443)
-		primaryHost := "broadcastlv.chat.bilibili.com"
-		if u, err := url.Parse(targets[0]); err == nil && u.Host != "" {
-			primaryHost = u.Host
-		}
 		headers.Set("Origin", "https://live.bilibili.com")
-		cookie := session.biliGuestCookie()
-		if c.Cookies != nil {
-			saved, err := c.Cookies.Header(p, "https://"+primaryHost+"/sub")
-			if err != nil {
-				return err
-			}
-			if saved != "" {
-				if cookie != "" {
-					cookie = saved + "; " + cookie
-				} else {
-					cookie = saved
-				}
-			}
-		}
-		if cookie != "" {
-			headers.Set("Cookie", cookie)
+		// 订阅包复用取 token 时实际发送的身份，握手 Cookie 则按节点重新读取。
+		if response.Request != nil {
+			request = response.Request
 		}
 		var buvid string
 		var uid int64
-		request := http.Request{Header: http.Header{"Cookie": {cookie}}}
-		for _, v := range request.Cookies() {
-			if v.Name == "buvid3" {
-				buvid = v.Value
+		if device, err := request.Cookie("buvid3"); err == nil {
+			buvid = device.Value
+			cached := session.biliGuestCookie()
+			guest := http.Request{Header: http.Header{"Cookie": {cached}}}
+			if device, err := guest.Cookie("buvid3"); err == nil && device.Value == buvid {
+				guestCookie = cached
 			}
-			if v.Name == "DedeUserID" {
-				uid, _ = strconv.ParseInt(v.Value, 10, 64)
-			}
+		}
+		if user, err := request.Cookie("DedeUserID"); err == nil {
+			uid, _ = strconv.ParseInt(user.Value, 10, 64)
 		}
 		room, _ := strconv.ParseInt(id, 10, 64)
 		var queue [4]byte
@@ -162,7 +155,7 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 		initial = [][]byte{douyuPacket("type@=loginreq/roomid@=" + id + "/"), douyuPacket("type@=joingroup/rid@=" + id + "/gid@=-9999/")}
 	}
 	status("正在连接")
-	conn, err := c.dialChat(ctx, p, targets, headers)
+	conn, err := c.dialChat(ctx, p, targets, headers, guestCookie)
 	if err != nil {
 		return &ChatConnectionError{Cause: err}
 	}
@@ -233,7 +226,7 @@ func (c *Client) ListenChat(ctx context.Context, p Platform, id string, message 
 }
 
 // 对齐 Simple Live 的斗鱼候选列表与三秒握手超时，保持系统 TLS 验证；B 站按 host_list 依次重试。
-func (c *Client) dialChat(ctx context.Context, p Platform, targets []string, headers http.Header) (*websocket.Conn, error) {
+func (c *Client) dialChat(ctx context.Context, p Platform, targets []string, headers http.Header, guestCookie string) (*websocket.Conn, error) {
 	client := c.HTTP
 	if p == Douyu {
 		client = c.douyuChatClient()
@@ -256,9 +249,25 @@ func (c *Client) dialChat(ctx context.Context, p Platform, targets []string, hea
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		dialHeaders := headers
+		if p == Bilibili {
+			request := http.Request{Header: headers.Clone()}
+			if c.Cookies != nil {
+				target := "https://" + strings.TrimPrefix(endpoint, "wss://")
+				cookie, err := c.Cookies.Header(p, target)
+				if err != nil {
+					return nil, fmt.Errorf("读取本地账号失败：%w", err)
+				}
+				if cookie != "" {
+					request.Header.Set("Cookie", cookie)
+				}
+			}
+			addBiliGuestCookie(&request, guestCookie)
+			dialHeaders = request.Header
+		}
 		dialCtx, cancel := context.WithTimeout(ctx, timeout)
 		var conn *websocket.Conn
-		conn, _, err = websocket.Dial(dialCtx, endpoint, &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers})
+		conn, _, err = websocket.Dial(dialCtx, endpoint, &websocket.DialOptions{HTTPClient: client, HTTPHeader: dialHeaders})
 		cancel()
 		if err == nil {
 			return conn, nil

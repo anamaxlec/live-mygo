@@ -293,7 +293,7 @@ func (c *Client) douyin(ctx context.Context, id string, quality int, route ...st
 	}
 	return s, nil
 }
-func (c *Client) douyinCatalog(ctx context.Context, page int) (Catalog, error) {
+func (c *Client) douyinCatalog(ctx context.Context) (Catalog, error) {
 	cookie, err := c.douyinCookie(ctx)
 	if err != nil {
 		return Catalog{}, err
@@ -307,9 +307,6 @@ func (c *Client) douyinCatalog(ctx context.Context, page int) (Catalog, error) {
 		return Catalog{}, err
 	}
 	var response struct {
-		Extra struct {
-			HasMore bool `json:"has_more"`
-		} `json:"extra"`
 		Data []struct {
 			WebID string     `json:"web_rid"`
 			Room  douyinRoom `json:"data"`
@@ -331,6 +328,5 @@ func (c *Client) douyinCatalog(ctx context.Context, page int) (Catalog, error) {
 			out.Rooms = append(out.Rooms, r)
 		}
 	}
-	out.HasMore = response.Extra.HasMore && len(out.Rooms) > 0
 	return out, nil
 }

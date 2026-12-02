@@ -74,7 +74,6 @@ func (c *Client) bilibili(ctx context.Context, id string, quality int, route ...
 	if quality < 0 {
 		quality = 10000
 	}
-	_, _ = c.biliGuest(ctx)
 	var anchorCh chan string
 	var metaCancel context.CancelFunc
 	if detail.Data.UID > 0 {
@@ -98,14 +97,7 @@ func (c *Client) bilibili(ctx context.Context, id string, quality int, route ...
 		}(detail.Data.UID)
 	}
 	q := url.Values{"room_id": {id}, "protocol": {"0,1"}, "format": {"0,1,2"}, "codec": {"0,1"}, "platform": {"web"}, "qn": {strconv.Itoa(quality)}, "ptype": {"8"}}
-	var play biliPlay
-	if err := c.request(ctx, Bilibili, http.MethodGet, "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?"+q.Encode(), ref, nil, &play); err != nil {
-		return nil, err
-	}
-	if play.Code != 0 {
-		return nil, fmt.Errorf("B 站取流失败（code %d）", play.Code)
-	}
-	stream, err := parseBiliPlay(play)
+	stream, err := c.biliStream(ctx, "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?"+q.Encode(), ref)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +121,47 @@ func (c *Client) bilibili(ctx context.Context, id string, quality int, route ...
 	return stream, nil
 }
 
+func (c *Client) biliStream(ctx context.Context, target, ref string) (*Stream, error) {
+	request, err := c.newRequest(ctx, Bilibili, http.MethodGet, target, ref, nil)
+	if err != nil {
+		return nil, err
+	}
+	var play biliPlay
+	response, err := c.requestJSON(request, Bilibili, &play)
+	if err == nil {
+		stream, parseErr := parseBiliPlay(play)
+		if parseErr == nil {
+			return stream, nil
+		}
+		err = parseErr
+	} else if response == nil || response.StatusCode != http.StatusUnauthorized &&
+		response.StatusCode != http.StatusForbidden && response.StatusCode != http.StatusPreconditionFailed {
+		return nil, err
+	}
+	if _, cookieErr := request.Cookie("buvid3"); cookieErr == nil {
+		return nil, err
+	}
+	// 首次取流无可用地址时，再尝试补充游客标识。
+	guestCtx, cancel := context.WithTimeout(ctx, time.Second)
+	_, guestErr := c.biliGuest(guestCtx)
+	cancel()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if guestErr != nil {
+		return nil, err
+	}
+	play = biliPlay{}
+	if err := c.request(ctx, Bilibili, http.MethodGet, target, ref, nil, &play); err != nil {
+		return nil, err
+	}
+	return parseBiliPlay(play)
+}
+
 func parseBiliPlay(play biliPlay) (*Stream, error) {
+	if play.Code != 0 {
+		return nil, fmt.Errorf("B 站取流失败（code %d）", play.Code)
+	}
 	type candidate struct {
 		url, format string
 		codec       biliCodec

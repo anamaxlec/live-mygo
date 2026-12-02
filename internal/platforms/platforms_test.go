@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -54,6 +56,60 @@ func TestBilibiliUsesActualQualityAndAvcStream(t *testing.T) {
 	hevcStream, err := parseBiliPlay(hevcResp)
 	if err != nil || hevcStream.QualityID != 20000 || hevcStream.URL != "https://cdn.example/hevc.m3u8?token=y" || len(hevcStream.Sources) != 1 || hevcStream.Sources[0].Format != "HLS" {
 		t.Fatalf("无 AVC 时未回退 HEVC：%+v %v", hevcStream, err)
+	}
+}
+
+func TestBilibiliResolveInitializesGuestOnlyAfterPlaybackRejection(t *testing.T) {
+	const stream = `{"data":{"playurl_info":{"playurl":{"stream":[{"format":[{"format_name":"flv","codec":[{"codec_name":"avc","current_qn":10000,"base_url":"/stream.flv","url_info":[{"host":"https://cdn.example"}]}]}]}]}}}}`
+	for _, tt := range []struct {
+		name    string
+		status  int
+		payload string
+	}{
+		{"public_stream", http.StatusOK, stream},
+		{"platform_rejected", http.StatusOK, `{"code":-352}`},
+		{"http_rejected", http.StatusPreconditionFailed, `{}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := NewClient(nil)
+			playRequests, guestRequests := 0, 0
+			c.HTTP.Transport = chatTestTransport(func(req *http.Request) (*http.Response, error) {
+				status, body := http.StatusOK, ""
+				switch req.URL.Path {
+				case "/room/v1/Room/get_info":
+					body = `{"data":{"room_id":42,"live_status":1,"title":"测试直播"}}`
+				case "/x/frontend/finger/spi":
+					guestRequests++
+					if playRequests != 1 || tt.payload == stream {
+						t.Fatal("应先尝试直接取流")
+					}
+					body = `{"data":{"b_3":"guest-b3","b_4":"guest-b4"}}`
+				case "/xlive/web-room/v2/index/getRoomPlayInfo":
+					playRequests++
+					status, body = tt.status, tt.payload
+					if playRequests == 2 {
+						if device, err := req.Cookie("buvid3"); err != nil || device.Value != "guest-b3" {
+							t.Fatalf("重试取流缺少游客标识：%v", err)
+						}
+						status, body = http.StatusOK, stream
+					}
+				default:
+					t.Fatalf("意外请求：%s", req.URL)
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			s, err := c.Resolve(context.Background(), Bilibili, "42", -1)
+			if err != nil || s.URL != "https://cdn.example/stream.flv" {
+				t.Fatalf("取流失败：%v %v", s, err)
+			}
+			wantGuest := 1
+			if tt.payload == stream {
+				wantGuest = 0
+			}
+			if playRequests != 1+wantGuest || guestRequests != wantGuest {
+				t.Fatalf("取流和游客初始化的次数错误：%d, %d", playRequests, guestRequests)
+			}
+		})
 	}
 }
 

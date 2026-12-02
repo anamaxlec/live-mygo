@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -250,5 +251,84 @@ func TestDouyinFallsBackToEnterAPIAndUsesBackupSources(t *testing.T) {
 	}
 	if !s.SelectSource("flv-backup") || s.URL != "https://bak.example.com/bak.flv" {
 		t.Fatalf("未能切换至备用 FLV 线路：%+v", s)
+	}
+}
+
+func TestDouyinRecommendationDoesNotAdvertiseUnsupportedPagination(t *testing.T) {
+	c := NewClient(testCookiesByURL{"https://live.douyin.com/": "ttwid=anonymous-test"})
+	c.HTTP.Transport = chatTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/webcast/feed/" {
+			t.Fatalf("意外请求：%s", req.URL)
+		}
+		body := `{"extra":{"has_more":true},"data":[{"web_rid":"42","data":{"title":"测试直播","status":2}}]}`
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	result, err := c.Recommend(context.Background(), Douyin, 1)
+	if err != nil || len(result.Rooms) != 1 || result.Rooms[0].ID != "42" || result.HasMore {
+		t.Fatalf("抖音推荐应返回当前列表并停在本页：%+v %v", result, err)
+	}
+}
+
+func TestDouyinPlatformRecommendationUsesHotPartitionOffsets(t *testing.T) {
+	c := NewClient(testCookiesByURL{"https://live.douyin.com/": "ttwid=anonymous-test"})
+	var offsets []string
+	pageOf := func(prefix string, count int) []map[string]any {
+		rooms := make([]map[string]any, 0, count)
+		for i := range count {
+			rooms = append(rooms, map[string]any{
+				"web_rid": prefix + string(rune('a'+i)),
+				"room":    map[string]any{"title": "测试直播", "status": 2},
+			})
+		}
+		return rooms
+	}
+	c.HTTP.Transport = chatTestTransport(func(req *http.Request) (*http.Response, error) {
+		q := req.URL.Query()
+		if req.URL.Path != "/webcast/web/partition/detail/room/v2/" || q.Get("partition") != "720" ||
+			q.Get("partition_type") != "1" || q.Get("count") != "15" || q.Get("a_bogus") == "" {
+			t.Fatalf("意外的热门分区请求：%s", req.URL)
+		}
+		offset := q.Get("offset")
+		offsets = append(offsets, offset)
+		rooms := pageOf("first", 15)
+		if offset == "15" {
+			rooms = pageOf("second", 1)
+		}
+		data, err := json.Marshal(map[string]any{"data": map[string]any{"data": rooms}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})
+	first, err := c.CategoryRooms(context.Background(), Douyin, Category{}, 1)
+	if err != nil || len(first.Rooms) != 15 || !first.HasMore {
+		t.Fatalf("热门分区第一页应有下一页：%+v %v", first, err)
+	}
+	second, err := c.CategoryRooms(context.Background(), Douyin, Category{}, 2)
+	if err != nil || len(second.Rooms) != 1 || second.Rooms[0].ID == first.Rooms[0].ID || second.HasMore {
+		t.Fatalf("热门分区第二页应返回不同房间并结束分页：%+v %v", second, err)
+	}
+	if !reflect.DeepEqual(offsets, []string{"0", "15"}) {
+		t.Fatalf("分页 offset 错误：%v", offsets)
+	}
+}
+
+func TestDouyinPlatformRecommendationFallsBackToSinglePage(t *testing.T) {
+	c := NewClient(testCookiesByURL{"https://live.douyin.com/": "ttwid=anonymous-test"})
+	var paths []string
+	c.HTTP.Transport = chatTestTransport(func(req *http.Request) (*http.Response, error) {
+		paths = append(paths, req.URL.Path)
+		status, body := http.StatusForbidden, ""
+		if req.URL.Path == "/webcast/feed/" {
+			status, body = http.StatusOK, `{"extra":{"has_more":true},"data":[{"web_rid":"42","data":{"status":2}}]}`
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	out, err := c.CategoryRooms(context.Background(), Douyin, Category{}, 1)
+	if err != nil || len(out.Rooms) != 1 || out.HasMore {
+		t.Fatalf("分区不可用时应回退到单页推荐：%+v %v", out, err)
+	}
+	if !reflect.DeepEqual(paths, []string{"/webcast/web/partition/detail/room/v2/", "/webcast/feed/"}) {
+		t.Fatalf("回退请求顺序错误：%v", paths)
 	}
 }

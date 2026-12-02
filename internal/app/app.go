@@ -118,7 +118,7 @@ type app struct {
 	navWidth                               float32
 	navMeasured                            bool
 	navReturn                              uint64
-	skipBrowseEnter                        bool
+	skipBrowseEnterPage                    string
 	builtPage                              string
 	returnShrink                           bool
 	returnShrinkAt                         time.Time

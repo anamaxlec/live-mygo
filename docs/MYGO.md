@@ -1,8 +1,8 @@
 # MyGo 技术参考
 
-项目锁定 `github.com/egoist/mygo v0.7.2-0.20261028022740-b02f13981d96`，commit `b02f13981d96`。本目录的 [mygo/](mygo/README.md) 是该版本的完整官方文档快照，保留原文与 [MIT 许可证](mygo/MYGO-LICENSE)。
+项目锁定 `github.com/egoist/mygo v0.11.1`。本目录的 [mygo/](mygo/README.md) 保留提交 `b02f13981d96` 的历史文档快照与 [MIT 许可证](mygo/MYGO-LICENSE)。核对当前 API 和行为时使用 [v0.11.1 源码与文档](https://github.com/egoist/mygo/tree/v0.11.1)。
 
-[官方仓库](https://github.com/egoist/mygo/tree/b02f13981d96) · [在线文档](https://mygo.egoist.dev/)
+[v0.11.1 发布说明](https://github.com/egoist/mygo/releases/tag/v0.11.1) · [在线文档](https://mygo.egoist.dev/)
 
 处理 Windows 适配时先看这些内容：
 
@@ -18,4 +18,4 @@ go mod download
 go list -m -f '{{.Dir}}' github.com/egoist/mygo
 ```
 
-原生视频和 MyGo UI 的合成关系需要查看该模块的 `internal/windows/surface.go`、`compositor.go`、`webview_embed.go` 和 `titlebar.go`。Live MyGo 的对应实现是 `internal/player/surface_windows.go`、`library_windows.go` 与 `internal/app/ui_player.go`。测试阶段保留当前 MyGo 版本，方便比较运行结果。
+原生视频和 MyGo UI 的合成关系需要查看该模块的 `internal/windows/surface.go`、`compositor.go`、`webview_embed.go` 和 `titlebar.go`。Live MyGo 的对应实现是 `internal/player/surface_windows.go`、`library_windows.go` 与 `internal/app/ui_player.go`。

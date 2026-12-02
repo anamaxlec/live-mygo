@@ -18,6 +18,9 @@ type quickSearchState struct {
 	query, platform, err, submitted string
 	rooms                           []platforms.Room
 	selected                        int
+	hoveredKey                      string
+	pointerX, pointerY              float32
+	pointerKnown                    bool
 	handle                          ui.Handle
 	cancel                          context.CancelFunc
 	generation                      int
@@ -82,6 +85,8 @@ func (a *app) openQuickSearch() {
 		a.quick.query = ""
 		a.quick.rooms = nil
 		a.quick.selected = -1
+		a.quick.hoveredKey = ""
+		a.quick.pointerKnown = false
 		a.quick.err, a.quick.submitted = "", ""
 	}
 	a.closePlayerMenus()
@@ -92,6 +97,8 @@ func (a *app) openQuickSearch() {
 func (a *app) closeQuickSearch() {
 	a.quick.open = false
 	a.quick.loading = false
+	a.quick.hoveredKey = ""
+	a.quick.pointerKnown = false
 	a.quick.generation++
 	if a.quick.cancel != nil {
 		a.quick.cancel()
@@ -257,7 +264,17 @@ func (a *app) quickSearchView(c *ui.Context) {
 		if a.quick.selected >= len(flatRooms) {
 			a.quick.selected = len(flatRooms) - 1
 		}
+		px, py, pok := backdrop.PointerPosition()
+		pointerMoved := pok && a.quick.pointerKnown && (px != a.quick.pointerX || py != a.quick.pointerY)
+		if pok {
+			a.quick.pointerX, a.quick.pointerY, a.quick.pointerKnown = px, py, true
+		} else {
+			a.quick.pointerKnown = false
+		}
 		openSelected := func(side bool) bool {
+			if strings.TrimSpace(a.quick.query) != a.quick.submitted {
+				return false
+			}
 			if a.quick.selected < 0 || a.quick.selected >= len(flatRooms) {
 				return false
 			}
@@ -313,12 +330,8 @@ func (a *app) quickSearchView(c *ui.Context) {
 				if input.Changed() {
 					a.quick.selected = -1
 				}
-				if input.Submitted() {
-					trimmed := strings.TrimSpace(a.quick.query)
-					if (trimmed == "" || trimmed == a.quick.submitted) && openSelected(false) {
-					} else {
-						a.submitQuickSearch()
-					}
+				if input.Submitted() && !openSelected(false) {
+					a.submitQuickSearch()
 				}
 				if iconButton(c, iconClose, "关闭快捷搜索 · Esc").Clicked() {
 					a.closeQuickSearch()
@@ -364,6 +377,7 @@ func (a *app) quickSearchView(c *ui.Context) {
 				ui.Column(c).Gap(4).Children(func() {
 					roomCount := 0
 					flatIndex := 0
+					hoveredKey := ""
 					for _, group := range groups {
 						if group.label != "" && len(group.rooms) > 0 {
 							ui.Text(c, group.label).FontSize(10.5).FontWeight(500).TextColor(p.muted).Padding(2, 8, 5, 8)
@@ -372,23 +386,27 @@ func (a *app) quickSearchView(c *ui.Context) {
 						for _, room := range group.rooms {
 							idx := flatIndex
 							flatIndex++
+							key := roomKey(room)
 							action := "切换到 "
-							alreadyAdded := added[roomKey(room)]
+							alreadyAdded := added[key]
 							if a.page == "monitor" {
 								action = "加入监控室 "
 								if alreadyAdded {
 									action = "已添加 "
 								}
 							}
-							b := ui.ButtonBase(c.Key(roomKey(room))).FillWidth().Height(62).Padding(8).Gap(11).Radius(8).AlignItems(ui.Center).
+							b := ui.ButtonBase(c.Key(key)).FillWidth().Height(62).Padding(8).Gap(11).Radius(8).AlignItems(ui.Center).
 								Label(action + a.displayRoomName(room) + " " + room.Title).Disabled(alreadyAdded)
+							if b.Hovered() {
+								hoveredKey = key
+								if !alreadyAdded && (pointerMoved || key != a.quick.hoveredKey) {
+									a.quick.selected = idx
+								}
+							}
 							if idx == a.quick.selected && !alreadyAdded {
 								b.Background(p.selected).FocusRing(true)
 							} else {
 								buttonFeedback(b, p)
-							}
-							if b.Hovered() && !alreadyAdded {
-								a.quick.selected = idx
 							}
 							if a.page != "monitor" && a.canAddSideRoom(room) {
 								b.ContextMenu(func(m *ui.Menu) {
@@ -425,6 +443,7 @@ func (a *app) quickSearchView(c *ui.Context) {
 							}
 						}
 					}
+					a.quick.hoveredKey = hoveredKey
 					message := a.quick.err
 					if message == "" && roomCount == 0 && !a.quick.loading {
 						if a.quick.submitted != "" {

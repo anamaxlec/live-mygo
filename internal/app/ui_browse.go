@@ -409,9 +409,9 @@ func (a *app) roomCard(c *ui.Context, r platforms.Room, coverHeight float32, rec
 			offline = true
 		}
 	}
-	titleInk, nameInk := p.text, p.muted
+	titleInk := p.text
 	if offline {
-		titleInk, nameInk = p.muted, p.faint
+		titleInk = p.muted
 	}
 	ui.Column(c.Key(string(r.Platform) + ":" + r.ID)).Gap(4).Children(func() {
 		menu := func(m *ui.Menu) { a.roomMenu(c, m, r, recommended) }
@@ -427,11 +427,11 @@ func (a *app) roomCard(c *ui.Context, r platforms.Room, coverHeight float32, rec
 							ui.Text(c, "直播中").FontSize(10).FontWeight(600).TextColor(ui.Hex("#ffffff"))
 						})
 					} else {
-						state, ink := "待刷新", p.faint
+						state := "待刷新"
 						if offline {
-							state, ink = "未开播", p.muted
+							state = "未开播"
 						}
-						ui.Text(c, state).FontSize(10).TextColor(ink).Padding(4, 7).Background(p.bg).Radius(5).Absolute().Top(8).Right(8)
+						ui.Text(c, state).FontSize(10).TextColor(p.muted).Padding(4, 7).Background(p.bg).Radius(5).Absolute().Top(8).Right(8)
 					}
 				}
 				if r.Heat > 0 {
@@ -449,7 +449,7 @@ func (a *app) roomCard(c *ui.Context, r platforms.Room, coverHeight float32, rec
 		}
 		b.ContextMenu(menu)
 		ui.Row(c).Height(22).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.displayRoomName(r)).FontSize(11.5).TextColor(nameInk).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, a.displayRoomName(r)).FontSize(11.5).TextColor(p.muted).SingleLine().Grow(1).MinWidth(0)
 			if a.library != nil {
 				icon, label := iconHeart, "关注 "+a.displayRoomName(r)
 				if a.library.Has(r) {

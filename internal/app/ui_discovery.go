@@ -9,11 +9,19 @@ import (
 )
 
 func (a *app) coverImage(c *ui.Context, raw string, radius ...float32) {
+	a.coverImageMuted(c, raw, false, radius...)
+}
+
+// coverImageMuted 在已知未开播时把封面转为灰度并淡化，让正在直播的彩色封面一眼可辨。
+func (a *app) coverImageMuted(c *ui.Context, raw string, muted bool, radius ...float32) {
 	p := colors(c.Theme())
 	image := a.cover(raw)
 	target := float32(0)
 	if image != nil {
 		target = 1
+	}
+	if muted {
+		target *= offlineCoverOpacity
 	}
 	box := ui.Box(c.Key(raw)).Fill().Radius(radius...).Clip().Background(p.soft)
 	opacity := box.Animate("image", target, 180*time.Millisecond)
@@ -21,7 +29,10 @@ func (a *app) coverImage(c *ui.Context, raw string, radius ...float32) {
 		if image == nil {
 			ui.Box(c).Fill().Center().Children(func() { ui.Icon(c, iconTV).Size(24, 24).TextColor(p.faint) })
 		} else {
-			ui.Image(c, image).Fill().Fit(ui.Cover).Radius(radius...).Opacity(opacity)
+			picture := ui.Image(c, image).Fill().Fit(ui.Cover).Radius(radius...).Opacity(opacity)
+			if muted {
+				picture = picture.Grayscale()
+			}
 		}
 	})
 }

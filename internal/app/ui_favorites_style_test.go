@@ -1,0 +1,57 @@
+//go:build darwin || windows
+
+package app
+
+import (
+	"image"
+	"image/color"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"live-mygo/internal/platforms"
+)
+
+func TestFavoritesGrayOutOfflineCovers(t *testing.T) {
+	a := polishApp(t)
+	a.page = "favorites"
+	img := image.NewRGBA(image.Rect(0, 0, 32, 18))
+	for y := range 18 {
+		for x := range 32 {
+			img.SetRGBA(x, y, color.RGBA{R: 255, A: 255})
+		}
+	}
+	cover := ui.NewBitmap(img)
+	live := platforms.Room{Platform: platforms.Bilibili, ID: "1", Anchor: "开播主播", Title: "正在直播", Live: true, Cover: "https://example.com/live.jpg"}
+	offline := platforms.Room{Platform: platforms.Douyu, ID: "2", Anchor: "离线主播", Title: "暂未开播", Live: false, Cover: "https://example.com/offline.jpg"}
+	a.library.Favorites = []platforms.Room{live, offline}
+	a.libraryRooms = map[string]platforms.Room{roomKey(live): live, roomKey(offline): offline}
+	a.covers[live.Cover] = coverThumbnail{bitmap: cover}
+	a.covers[offline.Cover] = coverThumbnail{bitmap: cover}
+
+	tester := ui.NewTester(a.view, 1180, 800)
+	tester.Frame()
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+	frame := tester.Image()
+	sample := func(label string) color.RGBA {
+		rect, ok := tester.Find(label)
+		if !ok {
+			t.Fatalf("缺少卡片 %q", label)
+		}
+		coverHeight := rect.W * 9 / 16
+		return frame.RGBAAt(int(rect.X+rect.W*.25), int(rect.Y+coverHeight*.55))
+	}
+	livePixel := sample("播放 开播主播 正在直播")
+	offlinePixel := sample("播放 离线主播 暂未开播")
+	if livePixel.R < 200 || livePixel.R <= livePixel.G+40 || livePixel.R <= livePixel.B+40 {
+		t.Fatalf("正在直播的封面不应被淡化：%v", livePixel)
+	}
+	spread := max(offlinePixel.R, offlinePixel.G, offlinePixel.B) - min(offlinePixel.R, offlinePixel.G, offlinePixel.B)
+	if spread > 4 {
+		t.Fatalf("未开播的封面应显示为灰度：%v", offlinePixel)
+	}
+	if offlinePixel.R >= livePixel.R {
+		t.Fatalf("未开播的封面应比正在直播的封面更淡：%v vs %v", offlinePixel, livePixel)
+	}
+}

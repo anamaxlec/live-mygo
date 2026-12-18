@@ -11,6 +11,11 @@ import (
 const sidebarWidth float32 = 232
 const contentInset float32 = 26
 
+// 未开播封面的淡化比例；直播中状态的实心徽标底色。
+const offlineCoverOpacity float32 = .52
+
+var liveBadge = ui.Hex("#2f8a68")
+
 var menuContentTransition = ui.ElementTransition{
 	Duration: 140 * time.Millisecond, Ease: ui.EaseOut, Colors: true,
 	Enter: &ui.Motion{Y: 4}, Exit: &ui.Motion{Y: -3},

@@ -402,23 +402,37 @@ func (a *app) roomGrid(c *ui.Context, rooms []platforms.Room, skeleton, more boo
 
 func (a *app) roomCard(c *ui.Context, r platforms.Room, coverHeight float32, recommended bool) {
 	p := colors(c.Theme())
+	// 关注页区分开播状态：未开播的封面转灰并淡化，标题降一级，正在直播的保持原色。
+	offline := false
+	if a.page == "favorites" {
+		if fresh, ok := a.libraryRooms[roomKey(r)]; ok && !fresh.Live {
+			offline = true
+		}
+	}
+	titleInk, nameInk := p.text, p.muted
+	if offline {
+		titleInk, nameInk = p.muted, p.faint
+	}
 	ui.Column(c.Key(string(r.Platform) + ":" + r.ID)).Gap(4).Children(func() {
 		menu := func(m *ui.Menu) { a.roomMenu(c, m, r, recommended) }
 		b := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).WidthPercent(100).MinWidth(0).Gap(7).Radius(9).Label("播放 " + r.Anchor + " " + r.Title).Disabled(a.player == nil)
 		b.Children(func() {
 			ui.Box(c).Height(coverHeight).Radius(9).Background(p.soft).Children(func() {
-				a.coverImage(c, r.Cover, 9)
+				a.coverImageMuted(c, r.Cover, offline, 9)
 				coverPlayCue(c, b)
 				if a.page == "favorites" {
-					state, ink := "待刷新", p.muted
-					if fresh, ok := a.libraryRooms[roomKey(r)]; ok {
-						state = "未开播"
-						if fresh.Live {
-							state = "直播中"
-							ink = ui.Hex("#5ba789")
+					if fresh, ok := a.libraryRooms[roomKey(r)]; ok && fresh.Live {
+						ui.Row(c.Key("state")).Absolute().Top(8).Right(8).Padding(4, 7).Gap(4).Radius(5).AlignItems(ui.Center).Background(liveBadge).Children(func() {
+							ui.Box(c).Size(5, 5).Radius(2.5).Background(ui.RGBA(255, 255, 255, .95))
+							ui.Text(c, "直播中").FontSize(10).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+						})
+					} else {
+						state, ink := "待刷新", p.faint
+						if offline {
+							state, ink = "未开播", p.muted
 						}
+						ui.Text(c, state).FontSize(10).TextColor(ink).Padding(4, 7).Background(p.bg).Radius(5).Absolute().Top(8).Right(8)
 					}
-					ui.Text(c, state).FontSize(10).TextColor(ink).Padding(4, 7).Background(p.bg).Radius(5).Absolute().Top(8).Right(8)
 				}
 				if r.Heat > 0 {
 					ui.Row(c).Absolute().Bottom(8).Right(8).Padding(3, 6).Radius(5).Gap(4).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.42)).Tooltip("平台热度").Children(func() {
@@ -428,14 +442,14 @@ func (a *app) roomCard(c *ui.Context, r platforms.Room, coverHeight float32, rec
 				}
 				sourceBadge(c, r.Platform, false)
 			})
-			ui.Text(c, r.Title).FontSize(13).FontWeight(500).LineHeight(1.32).MaxLines(2).WidthPercent(100).MinWidth(0).TextColor(p.text)
+			ui.Text(c, r.Title).FontSize(13).FontWeight(500).LineHeight(1.32).MaxLines(2).WidthPercent(100).MinWidth(0).TextColor(titleInk)
 		})
 		if b.Clicked() {
 			a.playRoom(r)
 		}
 		b.ContextMenu(menu)
 		ui.Row(c).Height(22).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.displayRoomName(r)).FontSize(11.5).TextColor(p.muted).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, a.displayRoomName(r)).FontSize(11.5).TextColor(nameInk).SingleLine().Grow(1).MinWidth(0)
 			if a.library != nil {
 				icon, label := iconHeart, "关注 "+a.displayRoomName(r)
 				if a.library.Has(r) {

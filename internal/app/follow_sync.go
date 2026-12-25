@@ -98,9 +98,27 @@ func parseFollowSnapshot(p platforms.Platform, text string) (followSnapshot, err
 	return s, nil
 }
 
-func followCookieFingerprint(cookies []accounts.Cookie) string {
+// followCookieFingerprint 只对平台登录凭证 Cookie 生成指纹，忽略 buvid3/b_nut 等匿名追踪 Cookie，
+// 防止登录页写入追踪 Cookie 后把已失效的旧登录误判为“刚完成重新登录”并死循环跳回关注页。
+func followCookieFingerprint(p platforms.Platform, cookies []accounts.Cookie) string {
+	var keys map[string]bool
+	switch p {
+	case platforms.Bilibili:
+		keys = map[string]bool{"SESSDATA": true}
+	case platforms.Douyu:
+		keys = map[string]bool{"acf_auth": true}
+	case platforms.Douyin:
+		keys = map[string]bool{"sessionid": true}
+	case platforms.Qie:
+		keys = map[string]bool{"token": true}
+	case platforms.Huya:
+		keys = map[string]bool{"udb_uid": true, "udb_biztoken": true}
+	}
 	parts := make([]string, 0, len(cookies))
-	for _, c := range cookies {
+	for _, c := range accounts.Filter(p, cookies) {
+		if keys != nil && !keys[c.Name] {
+			continue
+		}
 		parts = append(parts, c.Name+"="+c.Value)
 	}
 	sort.Strings(parts)
@@ -249,7 +267,7 @@ func (f *followImport) runAutoSync(a *app, ctx context.Context, phase followPhas
 		case followPhaseLogin:
 			cookies, err := f.readCookies()
 			ok := err == nil && accounts.HasLogin(f.source, cookies)
-			if ok && baseline != "" && followCookieFingerprint(cookies) == baseline {
+			if ok && baseline != "" && followCookieFingerprint(f.source, cookies) == baseline {
 				// 还是导致失效的同一份旧登录 Cookie，必须等用户在窗口里重新登录。
 				ok = false
 			}
@@ -294,9 +312,9 @@ func (f *followImport) runAutoSync(a *app, ctx context.Context, phase followPhas
 					}
 					continue
 				}
-				// 页面反馈未登录或登录已失效：记录当前 Cookie 指纹，回落到登录阶段，等新登录后自动继续。
+				// 页面反馈未登录或登录已失效：记录当前凭证 Cookie 指纹，回落到登录阶段，等新登录后自动继续。
 				if cookies, err := f.readCookies(); err == nil {
-					baseline = followCookieFingerprint(cookies)
+					baseline = followCookieFingerprint(f.source, cookies)
 				}
 				f.navigate(f.source.LoginURL())
 				phase = followPhaseLogin

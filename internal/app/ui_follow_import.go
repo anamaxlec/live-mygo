@@ -58,7 +58,6 @@ type followImport struct {
 	previewScroll   *ui.ScrollState
 	query           *ui.Signal[string]
 	showFollowed    bool // preview 阶段是否展示已关注主播（默认只看新主播）
-	showWeb         bool // syncing 阶段是否展开 WebView（默认收起，隐藏挂载保持页面存活）
 	pasteText       string
 	manualHint      string
 	manualBusy      bool
@@ -172,11 +171,22 @@ func (f *followImport) existingFavorites(a *app) map[string]bool {
 	return out
 }
 
-// pendingRooms 返回当前可见（未关注或 showFollowed 打开时全部）且已勾选的新房间。
+// pendingRooms 返回当前未关注且已勾选的新房间（读取信号并建立响应式依赖，供绑定/Dynamic 内使用）。
 func (f *followImport) pendingRooms(existing map[string]bool) []platforms.Room {
 	var rooms []platforms.Room
 	for _, r := range f.rooms {
 		if k := roomKey(r); !existing[k] && f.selected[k] != nil && f.selected[k].Get() {
+			rooms = append(rooms, r)
+		}
+	}
+	return rooms
+}
+
+// pendingRoomsPeek 与 pendingRooms 相同，但用 Peek 读取，避免在 OnClick 等非绑定上下文触发信号告警。
+func (f *followImport) pendingRoomsPeek(existing map[string]bool) []platforms.Room {
+	var rooms []platforms.Room
+	for _, r := range f.rooms {
+		if k := roomKey(r); !existing[k] && f.selected[k] != nil && f.selected[k].Peek() {
 			rooms = append(rooms, r)
 		}
 	}
@@ -245,26 +255,29 @@ func (a *app) openFollowImport(p platforms.Platform, rooms []platforms.Room) {
 			ui.Shortcut(0, ui.KeyEscape, func() {
 				f.handleEscape(a)
 			})
+			// 注意：绝对不能在 mountView 回调内注册 ui.OnCleanup 来 cancel() 或 Destroy WebView。
+			// mountView 通过 ui.DynamicOn 按 windowState（含 revision）重建分支，任何 panel.refresh()、
+			// 缩放或主题切换都会先销毁旧分支并执行其中的 OnCleanup，导致 WebView 刚创建即被销毁、ctx 被取消。
+			// 完整生命周期清理由 f.win.OnClosed 负责。
 			mountView(&f.panel, func() {
-				ui.OnCleanup(func() {
-					cancel()
-					if f.web != nil {
-						f.web.Destroy()
-					}
-				})
 				a.applyTheme()
 				f.view(a)
 			})
 		}),
 	})
-	a.followWin, a.followPlatform = f.win, p
+	a.followWin, a.followPlatform, a.followState = f.win, p, f
 	f.win.OnClosed(func() {
+		f.stopScroll()
 		f.stopClipboardWatch()
 		f.stopSyncRun()
 		cancel()
+		if f.web != nil && !f.web.IsDestroyed() {
+			f.web.Destroy()
+		}
 		if a.followWin == f.win {
 			a.followWin = nil
 			a.followPlatform = ""
+			a.followState = nil
 		}
 	})
 	f.win.OnFileDrop(func(e *mygo.FileDropEvent) {
@@ -286,7 +299,11 @@ func (a *app) openFollowImport(p platforms.Platform, rooms []platforms.Room) {
 	restrictAccountPage(web, p)
 	f.panel.refresh()
 	go func() {
-		cookies, err := a.vault.Load(p)
+		var cookies []accounts.Cookie
+		var err error
+		if a.vault != nil {
+			cookies, err = a.vault.Load(p)
+		}
 		reuse := err == nil && accounts.HasLogin(p, cookies)
 		if reuse {
 			for _, c := range cookies {
@@ -309,19 +326,20 @@ func (a *app) openFollowImport(p platforms.Platform, rooms []platforms.Room) {
 			if ctx.Err() != nil {
 				return
 			}
-			if err != nil {
-				f.progress.Message = "未能恢复本机登录，请在窗口中登录后会自动保存"
-			} else if initial == followPhaseLogin {
-				f.progress.Message = "请在窗口中登录" + p.Name() + "，登录后会自动同步关注"
-			}
 			target := followURL(p)
 			if initial == followPhaseLogin {
 				target = p.LoginURL()
 			}
-			if err := web.Page().LoadURL(target); err != nil {
-				f.progress.Message = "页面加载失败，请检查网络后重试"
-			}
+			loadErr := web.Page().LoadURL(target)
 			f.startAutoSync(a, initial, "")
+			if loadErr != nil {
+				f.progress.Message = "页面加载失败，请检查网络后重试"
+			} else if err != nil {
+				f.progress.Message = "未能恢复本机登录，请在窗口中登录后会自动保存"
+			} else if initial == followPhaseLogin {
+				f.progress.Message = "登录" + p.Name() + "账号后将自动同步关注列表"
+			}
+			f.message = f.progress.Message
 			f.panel.refresh()
 		})
 	}()
@@ -329,26 +347,10 @@ func (a *app) openFollowImport(p platforms.Platform, rooms []platforms.Room) {
 
 func (f *followImport) handleEscape(a *app) {
 	switch f.progress.Phase {
-	case followPhasePreview:
-		if f.source != "" {
-			f.progress.Phase = followPhaseSyncing
-			f.progress.Message = "正在同步关注…"
-			f.preview = false
-			f.panel.refresh()
-		} else {
-			f.win.Close()
-		}
 	case followPhaseManual:
 		if f.source != "" {
 			// 返回同步流程
 			f.resumeSync(a)
-		} else {
-			f.win.Close()
-		}
-	case followPhaseSyncing:
-		if f.showWeb {
-			f.showWeb = false
-			f.panel.refresh()
 		} else {
 			f.win.Close()
 		}
@@ -383,7 +385,6 @@ func (f *followImport) resumeSync(a *app) {
 		return
 	}
 	f.preview = false
-	f.showWeb = false
 	f.startAutoSync(a, followPhaseSyncing, "")
 	f.panel.refresh()
 }
@@ -398,7 +399,6 @@ func (f *followImport) restartSync(a *app) {
 	f.progress.TotalPage = 0
 	f.progress.Message = "正在重新同步…"
 	f.progress.LoggedIn = true
-	f.showWeb = false
 	f.autoSyncStarted = false
 	if f.web != nil || f.eval != nil {
 		go func() {
@@ -607,115 +607,70 @@ func (f *followImport) commitImport(a *app, rooms []platforms.Room) (int, error)
 // --- 极简向导 UI ---
 
 func (f *followImport) view(a *app) {
-	c := ui.Current()
-	p := colors(c.Theme())
+	p := colors(ui.Untrack(func() *ui.Theme { return ui.Current().Theme() }))
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.bg)).OnDataDrop(followLinkDropOptions, func(drop transfer.Drop) {
 		f.importDropped(drop.Data)
 	}).Children(func() {
 		switch f.progress.Phase {
 		case followPhaseLogin:
 			f.loginTopBar(a, p)
-			f.webContainer(true)
+			f.webView()
 		case followPhaseSyncing:
-			if f.showWeb && (f.web != nil || f.testWeb != nil) {
-				f.webContainer(true)
-				f.syncBottomBar(p)
-			} else {
-				// 收起网页但保持挂载：.Hidden(true) 不销毁页面，JS 定时器与 EvalContext 实测继续运行。
-				f.webContainer(false)
-				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(32)).Children(func() {
-					f.syncCard(a, p)
-				})
-			}
+			// 同步阶段保持宽敞的 WebView 直接挂载可见，用户亲眼看到页面加载与自动翻页，遇验证码可直接点。
+			f.syncTopBar(a, p)
+			f.webView()
 		case followPhasePreview:
-			f.webContainer(false)
 			f.previewView(a)
 		case followPhaseManual:
-			f.webContainer(false)
 			f.manualView(a, p)
 		}
 	})
 }
 
-func (f *followImport) webContainer(show bool) {
-	ui.Box().Key("follow-web-container").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Hidden(!show).Children(func() {
-		if f.web != nil {
-			ui.WebView(f.web).Style(s.Width(s.Fill), s.Height(s.Fill))
-		} else if f.testWeb != nil {
-			ui.WebView(f.testWeb).Style(s.Width(s.Fill), s.Height(s.Fill))
-		}
-	})
+func (f *followImport) webView() {
+	if f.web != nil {
+		ui.WebView(f.web).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+	} else if f.testWeb != nil {
+		ui.WebView(f.testWeb).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+	}
 }
 
-func (f *followImport) syncBottomBar(p palette) {
-	ui.Row().Style(s.Height(56), s.NoShrink(true), s.Padding(0, 20), s.Gap(12), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.line), s.Background(p.bg)).Children(func() {
+// syncTopBar 是同步阶段顶部的一行极简状态栏：进度条、同步进度文案、「先去勾选」（已有结果时可用）与「取消」。
+func (f *followImport) syncTopBar(a *app, p palette) {
+	ui.Row().Style(s.Height(56), s.NoShrink(true), s.Padding(0, 20), s.Gap(12), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.line), s.Background(p.bg)).Children(func() {
 		prog := f.progress
-		ui.ProgressBar(syncBarValue(prog)).Style(s.Width(160))
-		ui.Text(syncStatusLine(prog)).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-		ui.Button("收起网页").Style(s.Height(28), s.FontSize(12)).OnClick(func() {
-			f.showWeb = false
+		ui.ProgressBar(syncBarValue(prog)).Style(s.Width(140))
+		ui.Text(syncStatusLine(prog)).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.text), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("同步状态")
+		ui.Button("先去勾选").Disabled(len(f.rooms) == 0).Style(s.Height(30), s.FontSize(12)).OnClick(func() {
+			f.stopSyncRun()
+			f.progress.Phase = followPhasePreview
+			f.progress.Message = ""
+			f.preview = true
 			f.panel.refresh()
 		})
+		ui.Button("取消").Style(s.Height(30), s.FontSize(12)).OnClick(func() { f.win.Close() })
 	})
 }
 
 func (f *followImport) loginTopBar(a *app, p palette) {
-	ui.Row().Style(s.Height(56), s.NoShrink(true), s.Padding(0, 22), s.Gap(12), s.Align(s.Center)).Children(func() {
-		ui.Text("登录"+f.source.Name()+"账号").Style(s.FontSize(16), s.FontWeight(600), s.TextColor(p.text), s.NoShrink(true))
-		ui.Text("登录后将自动同步你的关注列表，无需手动操作").Style(s.FontSize(12.5), s.TextColor(p.muted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-		ui.Button("从链接 / 网页文件导入").Style(s.Height(30), s.FontSize(12)).OnClick(func() {
+	tip := "登录" + f.source.Name() + "账号后将自动同步关注列表"
+	if strings.HasPrefix(f.progress.Message, "登录已失效") || strings.HasPrefix(f.progress.Message, "页面加载失败") || strings.HasPrefix(f.progress.Message, "未能恢复") {
+		tip = f.progress.Message
+	}
+	ui.Row().Style(s.Height(56), s.NoShrink(true), s.Padding(0, 20), s.Gap(12), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.line), s.Background(p.bg)).Children(func() {
+		ui.Text(tip).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(p.text), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("登录提示")
+		ui.Button("从链接 / 文件导入").Style(s.Height(30), s.FontSize(12)).OnClick(func() {
 			f.startManual(a)
 		})
 	})
 }
 
-func (f *followImport) syncCard(a *app, p palette) {
-	ui.Column().Style(s.Align(s.Center), s.Gap(18)).Children(func() {
-		prog := f.progress
-		ui.Text("正在同步"+prog.Platform.Name()+"关注…").Style(s.FontSize(22), s.FontWeight(650), s.TextColor(p.text))
-		ui.Text(syncDetailLine(prog)).Style(s.FontSize(14), s.TextColor(p.muted)).Label("同步进度详情")
-		ui.ProgressBar(syncBarValue(prog)).Style(s.Width(360), s.Height(6))
-
-		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Button("查看网页").Style(s.Height(32), s.FontSize(12.5)).OnClick(func() {
-				f.showWeb = true
-				f.panel.refresh()
-			})
-			if len(f.rooms) > 0 {
-				ui.PrimaryButton(fmt.Sprintf("先去勾选（已发现 %d 位）", len(f.rooms))).Style(s.Height(32), s.FontSize(12.5)).OnClick(func() {
-					f.stopSyncRun()
-					f.progress.Phase = followPhasePreview
-					f.progress.Message = ""
-					f.preview = true
-					f.panel.refresh()
-				})
-			}
-			ui.Button("从链接 / 文件导入").Style(s.Height(32), s.FontSize(12.5)).OnClick(func() {
-				f.startManual(a)
-			})
-			ui.Button("取消").Style(s.Height(32), s.FontSize(12.5)).OnClick(func() { f.win.Close() })
-		})
-		if f.progress.Message != "" {
-			ui.Text(f.progress.Message).Style(s.FontSize(12), s.TextColor(p.faint)).Label("同步状态提示")
-		}
-	})
-}
-
 func syncStatusLine(prog followProgress) string {
+	name := prog.Platform.Name()
 	if prog.TotalPage > 0 {
-		return fmt.Sprintf("正在同步… 第 %d/%d 页，已发现 %d 位主播", max(prog.CurrentPage, 1), prog.TotalPage, prog.Discovered)
+		return fmt.Sprintf("正在同步%s关注…（第 %d/%d 页 · 已发现 %d 位主播）", name, max(prog.CurrentPage, 1), prog.TotalPage, prog.Discovered)
 	}
-	return fmt.Sprintf("正在同步… 已发现 %d 位主播", prog.Discovered)
-}
-
-func syncDetailLine(prog followProgress) string {
-	if prog.TotalPage > 0 {
-		return fmt.Sprintf("第 %d / %d 页 · 已发现 %d 位主播", max(prog.CurrentPage, 1), prog.TotalPage, prog.Discovered)
-	}
-	if prog.Discovered > 0 {
-		return fmt.Sprintf("已发现 %d 位主播，正在读取后续内容…", prog.Discovered)
-	}
-	return "正在读取关注列表，请稍候…"
+	return fmt.Sprintf("正在同步%s关注…（已发现 %d 位主播）", name, prog.Discovered)
 }
 
 func syncBarValue(prog followProgress) float64 {
@@ -808,8 +763,7 @@ func (f *followImport) manualView(a *app, p palette) {
 }
 
 func (f *followImport) previewView(a *app) {
-	c := ui.Current()
-	p := colors(c.Theme())
+	p := colors(ui.Untrack(func() *ui.Theme { return ui.Current().Theme() }))
 	existing := f.existingFavorites(a)
 	followedCount := 0
 	for _, r := range f.rooms {
@@ -911,7 +865,7 @@ func (f *followImport) previewView(a *app) {
 				}
 				return fmt.Sprintf("导入 %d 位新主播", n)
 			}).Disabled(func() bool { return len(f.pendingRooms(existing)) == 0 }).Label("确认导入新主播").Style(s.Height(36), s.FontSize(13.5), s.Padding(0, 18)).OnClick(func() {
-				if _, err := f.commitImport(a, f.pendingRooms(existing)); err != nil {
+				if _, err := f.commitImport(a, f.pendingRoomsPeek(existing)); err != nil {
 					ui.Current().Toast("保存失败，原关注未变更")
 					return
 				}

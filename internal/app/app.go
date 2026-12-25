@@ -121,6 +121,7 @@ type app struct {
 	notificationRefresh, fullRefreshPending, favoritesLiveOnly bool
 	failedFavorites                                            map[string]bool
 	followWin                                                  *mygo.Window
+	followState                                                *followImport
 	followPlatform                                             platforms.Platform
 	searchHandle                                               ui.Element
 	transportHandle                                            ui.Element

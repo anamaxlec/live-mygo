@@ -9,6 +9,18 @@ import (
 	"unsafe"
 )
 
+type mpvNode struct {
+	Value  uintptr
+	Format int32
+	_      int32
+}
+type mpvNodeList struct {
+	Count  int32
+	_      int32
+	Values unsafe.Pointer
+	Keys   unsafe.Pointer
+}
+
 const (
 	mpvFormatDouble    = 5
 	mpvFormatNode      = 6

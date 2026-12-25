@@ -5,7 +5,6 @@ package app
 import (
 	"bytes"
 	"image/png"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 	appassets "live-mygo/assets"
@@ -20,16 +19,6 @@ func readAsset(name string) []byte {
 		panic(err)
 	}
 	return data
-}
-
-var iconBitmap *ui.Bitmap
-var iconOnce sync.Once
-
-func appIcon() *ui.Bitmap {
-	iconOnce.Do(func() {
-		iconBitmap = bitmapAsset("app-icon.png")
-	})
-	return iconBitmap
 }
 
 func bitmapAsset(name string) *ui.Bitmap {

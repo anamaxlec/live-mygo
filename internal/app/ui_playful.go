@@ -67,11 +67,6 @@ func coverPlayCue(button ui.Element) {
 // SVG 在打包时栅格化一次，动效帧只合成纹理，不反复细分角色路径。
 var mascotBody = bitmapAsset("mascot/body.png")
 
-type mascotReaction struct {
-	hovered   bool
-	hop, wave uint64
-}
-
 var mascotHop = []ui.Keyframe{
 	{Value: 0},
 	{At: 90 * time.Millisecond, Value: 2, Ease: ui.EaseOut},

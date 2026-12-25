@@ -22,7 +22,6 @@ type bindings struct {
 	initialize  func(uintptr) int32
 	option      func(uintptr, string, string) int32
 	command     func(uintptr, unsafe.Pointer) int32
-	commandNode func(uintptr, unsafe.Pointer, unsafe.Pointer) int32
 	property    func(uintptr, string) unsafe.Pointer
 	getProperty func(uintptr, string, int32, unsafe.Pointer) int32
 	freeNode    func(*mpvNode)
@@ -38,7 +37,6 @@ type Player struct {
 	handle   uintptr
 	lastErr  string
 	renderer *renderer
-	barrage  barrageState
 	vt       vtBackend
 }
 type Stats struct {
@@ -86,7 +84,6 @@ func newMPVPlayer(surface mpvSurface) (*Player, error) {
 		{"mpv_create", &p.api.create}, {"mpv_initialize", &p.api.initialize}, {"mpv_set_option_string", &p.api.option},
 		{"mpv_command", &p.api.command}, {"mpv_get_property_string", &p.api.property}, {"mpv_free", &p.api.free},
 		{"mpv_get_property", &p.api.getProperty}, {"mpv_free_node_contents", &p.api.freeNode},
-		{"mpv_command_node", &p.api.commandNode},
 		{"mpv_terminate_destroy", &p.api.destroy}, {"mpv_wait_event", &p.api.waitEvent}, {"mpv_error_string", &p.api.errorString},
 	} {
 		sym, err := librarySymbol(lib, entry.name)
@@ -156,7 +153,6 @@ func (p *Player) Load(target string, headers map[string]string) error {
 		}
 	}
 	p.lastErr = ""
-	p.clearBarrage()
 	if err := p.command("loadfile", target, "replace"); err != nil {
 		return err
 	}
@@ -255,9 +251,6 @@ func (p *Player) Stats() Stats {
 		if stats.Error == "" {
 			stats.Error = p.renderer.surface.RenderError()
 		}
-	}
-	if stats.Width > 0 && stats.Height > 0 {
-		p.barrage.VideoAspect = float64(stats.Width) / float64(stats.Height)
 	}
 	return stats
 }

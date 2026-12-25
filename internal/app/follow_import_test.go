@@ -86,8 +86,9 @@ func TestClipboardRoomsAndPreview(t *testing.T) {
 	f.add(rooms)
 	f.add(rooms)
 	v := ui.NewTester(func() { f.previewView(a) }, 780, 480)
-	if _, ok := v.Find("已选 2 个，已有关注将跳过"); !ok {
-		t.Fatal("预览未去重或没有跳过已有关注")
+	// 新预览默认只展示未关注的新主播：3 个链接中只有 2 个未关注
+	if _, ok := v.Find("已选 2 位新主播"); !ok {
+		t.Fatal("预览未只展示未关注的新主播或数量不对")
 	}
 	if err := v.Click("取消全选"); err != nil {
 		t.Fatal(err)
@@ -95,7 +96,7 @@ func TestClipboardRoomsAndPreview(t *testing.T) {
 	if err := v.Click("导入 斗鱼 123"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := v.Find("已选 1 个，已有关注将跳过"); !ok || len(a.library.Favorites) != 1 {
+	if _, ok := v.Find("已选 1 位新主播"); !ok || len(a.library.Favorites) != 1 {
 		t.Fatal("预览勾选错误或提交前写入")
 	}
 }

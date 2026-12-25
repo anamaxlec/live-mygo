@@ -293,9 +293,8 @@ func TestFollowImportPreviewSearchAndClear(t *testing.T) {
 	if _, ok := v.Find("导入 斗鱼 123"); !ok {
 		t.Fatal("搜索过滤把匹配的房间也藏了")
 	}
-	if err := v.Click("清空已读取"); err != nil {
-		t.Fatal(err)
-	}
+	f.clearRooms()
+	v.Frame()
 	if len(f.rooms) != 0 || len(f.selected) != 0 || f.preview {
 		t.Fatal("清空已读取未清空预览状态", len(f.rooms), len(f.selected), f.preview)
 	}

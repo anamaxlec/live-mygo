@@ -216,6 +216,12 @@ func (f *followImport) startAutoSync(a *app, phase followPhase, baseline string)
 		return
 	}
 	f.autoSyncStarted = true
+	// 每次启动独立子 context：重同步或窗口关闭时取消旧循环，保证不会同时跑两个驱动。
+	if f.syncCancel != nil {
+		f.syncCancel()
+	}
+	runCtx, cancel := context.WithCancel(f.ctx)
+	f.syncCancel = cancel
 	f.progress = followProgress{Phase: phase, Platform: f.source, LoggedIn: phase == followPhaseSyncing}
 	if phase == followPhaseLogin {
 		f.progress.Message = "请在窗口中登录，登录后会自动同步关注"
@@ -223,7 +229,7 @@ func (f *followImport) startAutoSync(a *app, phase followPhase, baseline string)
 		f.progress.Message = "正在同步关注…"
 	}
 	f.message = f.progress.Message
-	go f.runAutoSync(a, f.ctx, phase, baseline)
+	go f.runAutoSync(a, runCtx, phase, baseline)
 }
 
 func (f *followImport) runAutoSync(a *app, ctx context.Context, phase followPhase, baseline string) {

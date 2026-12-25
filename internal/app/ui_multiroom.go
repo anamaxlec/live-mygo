@@ -146,9 +146,8 @@ func (a *app) newRoomViewer(room platforms.Room) *app {
 		client: platforms.NewClient(a.vault), opts: options{platform: string(room.Platform), room: room.ID, mute: true},
 		started: time.Now(), volume: a.volume, platformLabel: room.Platform.Name(), targetRoom: room, title: room.Title,
 		page: "player", focusMode: true, accountStatus: map[platforms.Platform]string{},
-		covers: map[string]coverThumbnail{}, coverLoading: map[string]bool{}, coverSlots: make(chan struct{}, 4),
+		covers: *newImageCacheState(roomCoverCacheLimit), emotes: *newImageCacheState(chatEmoteCacheLimit),
 		categories: map[platforms.Platform][]platforms.Category{}, categoryLoading: map[platforms.Platform]bool{},
-		playerOps: make(chan func(*player.Player), 64),
 	}
 	if child.volume == 0 {
 		child.volume = 60

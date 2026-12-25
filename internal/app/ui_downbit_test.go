@@ -269,7 +269,7 @@ func TestNowPlayingCardResumesLeavingPauseAndCollapsesSidebar(t *testing.T) {
 	if err := tester.Click("返回正在播放的直播间"); err != nil {
 		t.Fatal(err)
 	}
-	if a.cardOpenAt.IsZero() || len(a.playerOps) != 1 {
+	if a.cardOpenAt.IsZero() || a.pendingPlayerOpsCount() != 1 {
 		t.Fatal("未在展开时排入显式续播命令")
 	}
 	tester.Advance(cardOpenDuration + time.Millisecond)

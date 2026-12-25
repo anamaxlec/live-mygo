@@ -82,7 +82,7 @@ func (s *softwareSurface) startRenderer(p *Player, lib uintptr) error {
 				continue
 			}
 			size := [2]int32{int32(w), int32(h)}
-			format := []byte("rgb0\x00")
+			format := []byte("rgba\x00")
 			swStride := uintptr(stride)
 			renderParams := []renderParam{
 				{Type: 17, Data: unsafe.Pointer(&size[0])},
@@ -99,11 +99,8 @@ func (s *softwareSurface) startRenderer(p *Player, lib uintptr) error {
 				s.releaseBuffer(buf)
 				continue
 			}
-			// 支持的架构使用小端序；按像素补齐 rgb0 未定义的 alpha。
-			pixels := unsafe.Slice((*uint32)(unsafe.Pointer(&buf[0])), len(buf)/4)
-			for i := range pixels {
-				pixels[i] |= 0xff000000
-			}
+			// rgba 格式由 libmpv 直接写入不透明 alpha（实测见 render_sw_test.go），
+			// 省去每帧百万级像素的 CPU 循环补齐，且与字节序无关。
 			s.publish(buf, w, h, stride)
 		}
 	}()

@@ -30,17 +30,15 @@ func (a *app) coverImageMuted(raw string, muted bool, radius ...float32) {
 				}
 			}
 		}
-		if image != nil || !a.coverLoading[raw] {
+		state := a.imageCache(roomCoverKind)
+		if image != nil || !state.loading[raw] {
 			draw(image)
 			return
 		}
-		if a.coverReady == nil {
-			a.coverReady = map[string]*ui.Signal[*ui.Bitmap]{}
+		if state.ready[raw] == nil {
+			state.ready[raw] = ui.NewSignal[*ui.Bitmap](nil)
 		}
-		if a.coverReady[raw] == nil {
-			a.coverReady[raw] = ui.NewSignal[*ui.Bitmap](nil)
-		}
-		ui.DynamicOn(a.coverReady[raw].Get, draw)
+		ui.DynamicOn(state.ready[raw].Get, draw)
 	})
 }
 

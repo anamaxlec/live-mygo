@@ -15,7 +15,7 @@ import (
 
 func polishApp(t *testing.T) *app {
 	s, _ := library.Load(filepath.Join(t.TempDir(), "library.json"))
-	return &app{library: s, page: "bilibili", player: &player.Player{}, playerOps: make(chan func(*player.Player), 20), covers: map[string]coverThumbnail{}, coverLoading: map[string]bool{}, categories: map[platforms.Platform][]platforms.Category{}, categoryLoading: map[platforms.Platform]bool{}}
+	return &app{library: s, page: "bilibili", player: &player.Player{}, covers: *newImageCacheState(roomCoverCacheLimit), categories: map[platforms.Platform][]platforms.Category{}, categoryLoading: map[platforms.Platform]bool{}}
 }
 func TestDiscoverySeparatesFamiliarRoomsAndRecommendations(t *testing.T) {
 	a := polishApp(t)

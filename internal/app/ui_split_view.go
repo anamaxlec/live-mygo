@@ -198,6 +198,6 @@ func (a *app) secondaryVideoView(viewer *app, frame ui.Rect) {
 		if !viewer.surface.SetBounds(float64(frame.X), float64(frame.Y), float64(frame.W), float64(frame.H), float64(height)) {
 			schedule(c, 12*time.Millisecond)
 		}
-		viewer.surface.Show(viewer.surfaceShouldShow())
+		viewer.setSurfaceShown(viewer.surfaceShouldShow())
 	}
 }

@@ -564,10 +564,10 @@ func (a *app) roomMenu(m *ui.Menu, r platforms.Room, recommended bool) {
 			})
 		}
 	}
-	if !a.coverRetry[r.Cover].IsZero() {
+	if !a.imageCache(roomCoverKind).retry[r.Cover].IsZero() {
 		m.Item("重新加载封面").OnClick(func() {
 			defer redraw()
-			delete(a.coverRetry, r.Cover)
+			delete(a.imageCache(roomCoverKind).retry, r.Cover)
 		})
 	}
 	m.Separator()

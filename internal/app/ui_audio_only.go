@@ -35,7 +35,7 @@ func (a *app) setAudioOnly(enabled bool) {
 	if enabled {
 		mode = "no"
 	}
-	a.doPlayer(func(p *player.Player) error { return p.Command("set", "vid", mode) }, func(err error) {
+	a.doPlayerKeyed("set vid", func(p *player.Player) error { return p.Command("set", "vid", mode) }, func(err error) {
 		defer func() { a.audioModeChanging = false }()
 		if err != nil {
 			a.toast = "切换播放模式失败"

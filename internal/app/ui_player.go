@@ -479,7 +479,18 @@ func (a *app) videoView(frame ui.Rect, floatingHeader bool) {
 		if !a.surface.SetBounds(float64(frame.X), float64(frame.Y), float64(frame.W), float64(frame.H), float64(height)) {
 			schedule(c, 12*time.Millisecond)
 		}
-		a.surface.Show(a.surfaceShouldShow())
+		a.setSurfaceShown(a.surfaceShouldShow())
+	}
+}
+
+func (a *app) setSurfaceShown(show bool) {
+	if a.surface == nil {
+		return
+	}
+	if a.lastAppliedSurfaceShow == nil || *a.lastAppliedSurfaceShow != show {
+		a.surface.Show(show)
+		v := show
+		a.lastAppliedSurfaceShow = &v
 	}
 }
 
@@ -886,7 +897,7 @@ func (a *app) setPlaybackPaused(paused bool, recoverPlayback func()) {
 	}
 	generation := a.generation
 	var next player.Stats
-	a.doPlayer(func(p *player.Player) error {
+	a.doPlayerCritical(func(p *player.Player) error {
 		if err := p.Command("set", "pause", value); err != nil {
 			return err
 		}

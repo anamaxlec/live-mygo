@@ -760,81 +760,157 @@ type coverThumbnail struct {
 	data   []byte
 }
 
+type imageKind int
+
+const (
+	roomCoverKind imageKind = iota
+	chatEmoteKind
+)
+
+const (
+	roomCoverCacheLimit = 96
+	chatEmoteCacheLimit = 256
+)
+
+type imageCacheState struct {
+	cache   map[string]coverThumbnail
+	order   keyLRU
+	loading map[string]bool
+	retry   map[string]time.Time
+	ready   map[string]*ui.Signal[*ui.Bitmap]
+	slots   chan struct{}
+}
+
+func newImageCacheState(capacity int) *imageCacheState {
+	return &imageCacheState{
+		cache:   make(map[string]coverThumbnail, capacity),
+		loading: map[string]bool{},
+		retry:   map[string]time.Time{},
+		ready:   map[string]*ui.Signal[*ui.Bitmap]{},
+		slots:   make(chan struct{}, 4),
+	}
+}
+
+func (a *app) imageCache(kind imageKind) *imageCacheState {
+	if kind == chatEmoteKind {
+		if a.emotes.cache == nil {
+			a.emotes = *newImageCacheState(chatEmoteCacheLimit)
+		}
+		return &a.emotes
+	}
+	if a.covers.cache == nil {
+		a.covers = *newImageCacheState(roomCoverCacheLimit)
+	}
+	return &a.covers
+}
+
 func (a *app) cover(raw string) *ui.Bitmap {
+	return a.imageBitmap(raw, roomCoverKind)
+}
+
+// emoteImage 使用独立的表情缓存与下载配额，避免 B 站表情洪峰挤掉房间封面。
+func (a *app) emoteImage(raw string) *ui.Bitmap {
+	return a.imageBitmap(raw, chatEmoteKind)
+}
+
+func (a *app) imageBitmap(raw string, kind imageKind) *ui.Bitmap {
 	if raw == "" {
 		return nil
 	}
-	if img := a.covers[raw].bitmap; img != nil {
-		return img
+	state := a.imageCache(kind)
+	if thumb, ok := state.cache[raw]; ok && thumb.bitmap != nil {
+		state.order.touch(raw)
+		return thumb.bitmap
 	}
 	if a.ctx == nil || a.win == nil {
 		return nil
 	}
-	if a.coverLoading[raw] || time.Now().Before(a.coverRetry[raw]) {
+	if state.loading[raw] || time.Now().Before(state.retry[raw]) {
 		return nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" {
 		return nil
 	}
-	a.coverLoading[raw] = true
+	state.loading[raw] = true
+	slots := state.slots
 	go func() {
 		var thumb coverThumbnail
 		defer func() {
 			a.win.Update(func() {
-				a.finishCover(raw, thumb)
-				if sig := a.coverReady[raw]; sig != nil {
-					delete(a.coverReady, raw)
+				a.finishImage(raw, thumb, kind)
+				if sig := state.ready[raw]; sig != nil {
+					delete(state.ready, raw)
 					sig.Set(thumb.bitmap)
 				}
 			})
 		}()
 		select {
-		case a.coverSlots <- struct{}{}:
+		case slots <- struct{}{}:
 		case <-a.ctx.Done():
 			return
 		}
-		defer func() { <-a.coverSlots }()
-		thumb, _ = downloadCover(a.ctx, a.client.HTTP, raw)
+		defer func() { <-slots }()
+		thumb, _ = downloadImage(a.ctx, a.client.HTTP, raw)
 	}()
 	return nil
 }
 
 func (a *app) finishCover(raw string, thumb coverThumbnail) {
-	delete(a.coverLoading, raw)
+	a.finishImage(raw, thumb, roomCoverKind)
+}
+
+func (a *app) finishImage(raw string, thumb coverThumbnail, kind imageKind) {
+	state := a.imageCache(kind)
+	delete(state.loading, raw)
 	if a.closing {
 		return
 	}
+	limit := roomCoverCacheLimit
+	if kind == chatEmoteKind {
+		limit = chatEmoteCacheLimit
+	}
 	if thumb.bitmap == nil {
-		if a.coverRetry == nil {
-			a.coverRetry = map[string]time.Time{}
-		}
-		if len(a.coverRetry) >= 96 {
-			for key := range a.coverRetry {
-				delete(a.coverRetry, key)
+		if len(state.retry) >= limit {
+			for key := range state.retry {
+				delete(state.retry, key)
 				break
 			}
 		}
-		a.coverRetry[raw] = time.Now().Add(30 * time.Second)
+		state.retry[raw] = time.Now().Add(30 * time.Second)
 		return
 	}
-	delete(a.coverRetry, raw)
-	if len(a.covers) >= 96 && len(a.coverOrder) > 0 {
-		oldest := a.coverOrder[0]
-		a.coverOrder = a.coverOrder[1:]
-		delete(a.covers, oldest)
+	delete(state.retry, raw)
+	if _, exists := state.cache[raw]; !exists && len(state.cache) >= limit {
+		// 当前房间封面若仍在展示，不因 LRU 淘汰丢失系统媒体信息封面。
+		protected := ""
+		if kind == roomCoverKind {
+			protected = a.targetRoom.Cover
+		}
+		for state.order.Len() > 0 && len(state.cache) >= limit {
+			oldest, _ := state.order.evictOldest()
+			if oldest == protected {
+				state.order.touch(oldest)
+				continue
+			}
+			delete(state.cache, oldest)
+			break
+		}
 	}
-	a.covers[raw] = thumb
-	a.coverOrder = append(a.coverOrder, raw)
+	state.cache[raw] = thumb
+	state.order.touch(raw)
 	// 登记后即可丢弃 RGBA 像素；GPU 首次上传或重绘时按需从压缩缩略图重新解码。
 	thumb.bitmap.ReleasePixels()
-	if a.shown && raw == a.targetRoom.Cover {
+	if kind == chatEmoteKind && a.emoteRev != nil {
+		a.emoteRev.Set(a.emoteRev.Peek() + 1)
+	}
+	if kind == roomCoverKind && a.shown && raw == a.targetRoom.Cover {
 		a.publishMediaInfo()
 	}
 }
 
 // 网络或解码失败不会永久占用 loading 标记；短暂失败在冷却后可重新请求。
-func downloadCover(ctx context.Context, client *http.Client, raw string) (coverThumbnail, error) {
+func downloadImage(ctx context.Context, client *http.Client, raw string) (coverThumbnail, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return coverThumbnail{}, err

@@ -41,7 +41,12 @@ func (a *app) bindVideoFrames() {
 		return
 	}
 	surface.SetFrameCallback(func() {
+		// 监控室多路软渲同帧并发回调时只保留一个在途主线程任务，避免主队列积压。
+		if !a.videoFramePending.CompareAndSwap(false, true) {
+			return
+		}
 		win.Update(func() {
+			a.videoFramePending.Store(false)
 			if a.closing || a.surface != surface {
 				return
 			}
@@ -50,7 +55,7 @@ func (a *app) bindVideoFrames() {
 			if first && a.videoBitmap != nil {
 				a.refreshUI()
 			}
-			win.Invalidate()
+			// videoBitmap.Update 已标记图像重绘，win.Update 已请求绘制；不再 Invalidate 触发整窗重建。
 		})
 	})
 }

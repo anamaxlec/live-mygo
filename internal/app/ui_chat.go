@@ -5,7 +5,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
@@ -239,12 +238,13 @@ func (a *app) acceptChatMessages(gen int, platform platforms.Platform, batch []p
 	a.chatDropped += dropped
 	accepted := make([]platforms.ChatMessage, 0, len(batch))
 	for _, msg := range batch {
-		if a.library != nil && a.library.Preferences.Blocks(platform, msg) {
+		if a.library != nil && a.chatFilter.Get(a.library.Preferences).Blocks(platform, msg) {
 			continue
 		}
-		key := strings.ToLower(strings.Join(strings.Fields(msg.Text), " "))
 		duplicate := false
+		var key string
 		if msg.Kind != "superchat" && a.library != nil && a.library.Preferences.FilterDuplicates {
+			key = strings.ToLower(strings.Join(strings.Fields(msg.Text), " "))
 			for _, last := range a.chatRecent {
 				if key == last.Text && time.Since(last.At) < 10*time.Second {
 					duplicate = true
@@ -266,7 +266,9 @@ func (a *app) acceptChatMessages(gen int, platform platforms.Platform, batch []p
 		msg.Received = time.Now()
 		accepted = append(accepted, msg)
 	}
-	a.chatMessages = retainChat(a.chatMessages, accepted)
+	if len(accepted) > 0 {
+		a.chatMessages = retainChat(a.chatMessages, accepted)
+	}
 	a.queueCaptions(accepted)
 	if len(accepted) > 0 {
 		a.refreshMessages()
@@ -282,9 +284,31 @@ func (a *app) refreshMessages() {
 
 // 普通消息与醒目留言分别保留 500 / 100 条，并保持抵达顺序与滚动锚点。
 func retainChat(previous, batch []platforms.ChatMessage) []platforms.ChatMessage {
-	all := append(previous, batch...)
-	normal, special := 0, 0
-	kept := make([]platforms.ChatMessage, 0, min(len(all), 600))
+	all := make([]platforms.ChatMessage, 0, len(previous)+len(batch))
+	all = append(all, previous...)
+	all = append(all, batch...)
+	normal, special, drop := 0, 0, 0
+	for i := len(all) - 1; i >= 0; i-- {
+		if all[i].Kind == "superchat" {
+			special++
+			if special > 100 {
+				drop++
+				continue
+			}
+		} else {
+			normal++
+			if normal > 500 {
+				drop++
+				continue
+			}
+		}
+	}
+	if drop == 0 {
+		return all
+	}
+	kept := make([]platforms.ChatMessage, len(all)-drop)
+	j := len(kept) - 1
+	normal, special = 0, 0
 	for i := len(all) - 1; i >= 0; i-- {
 		if all[i].Kind == "superchat" {
 			special++
@@ -297,9 +321,9 @@ func retainChat(previous, batch []platforms.ChatMessage) []platforms.ChatMessage
 				continue
 			}
 		}
-		kept = append(kept, all[i])
+		kept[j] = all[i]
+		j--
 	}
-	slices.Reverse(kept)
 	return kept
 }
 
@@ -320,18 +344,41 @@ func (a *app) chatView(width float32) {
 			}
 		})
 	}
+	// 引用缓存：仅当消息批次、过滤开关或编译后规则指针变化时才重新过滤。
+	type visibleCache struct {
+		valid    bool
+		rev      uint64
+		onlySC   bool
+		platform platforms.Platform
+		filter   *library.ChatFilter
+		rows     []platforms.ChatMessage
+	}
+	cache := &visibleCache{}
 	visible := func() []platforms.ChatMessage {
-		rev.Get()
-		if !a.chatOnlySC && (a.library == nil || !a.library.Preferences.FilterEnabled) {
-			return a.chatMessages
+		r := rev.Get()
+		filter := a.chatFilter.Get(a.libraryPreferencesOrDefault())
+		if cache.valid && cache.rev == r && cache.onlySC == a.chatOnlySC && cache.platform == a.targetRoom.Platform && cache.filter == filter {
+			return cache.rows
 		}
-		rows := make([]platforms.ChatMessage, 0, len(a.chatMessages))
-		for _, msg := range a.chatMessages {
-			if a.chatOnlySC && msg.Kind != "superchat" || a.library != nil && a.library.Preferences.Blocks(a.targetRoom.Platform, msg) {
-				continue
+		rows := a.chatMessages
+		if a.chatOnlySC || filter != nil {
+			rows = make([]platforms.ChatMessage, 0, len(a.chatMessages))
+			for _, msg := range a.chatMessages {
+				if a.chatOnlySC && msg.Kind != "superchat" {
+					continue
+				}
+				if filter.Blocks(a.targetRoom.Platform, msg) {
+					continue
+				}
+				rows = append(rows, msg)
 			}
-			rows = append(rows, msg)
 		}
+		cache.valid = true
+		cache.rev = r
+		cache.onlySC = a.chatOnlySC
+		cache.platform = a.targetRoom.Platform
+		cache.filter = filter
+		cache.rows = rows
 		return rows
 	}
 	radius := watchFrameRadius - watchFrameBorder
@@ -591,64 +638,79 @@ func (a *app) chatBubble(msg platforms.ChatMessage, maxWidth float32) {
 }
 
 func (a *app) chatBody(msg platforms.ChatMessage, size, maxWidth float32, compact ...bool) ui.Element {
-	c := ui.Current()
-	p := colors(c.Theme())
-	remaining := msg.Text
-	var spans []ui.Span
-	objects := map[int]*ui.Bitmap{}
-	runes := 0
-	if len(compact) > 0 && compact[0] {
-		prefix := msg.User + "："
-		if a.library != nil && a.library.Preferences.ChatTime && !msg.Received.IsZero() {
-			prefix = msg.Received.Format("15:04") + " " + prefix
-		}
-		spans = append(spans, ui.Span{Text: prefix, Style: s.Of(s.FontSize(size-1), s.FontWeight(600), s.TextColor(p.muted))})
-		runes = utf8.RuneCountInString(prefix)
-		if a.library != nil && a.library.Preferences.ChatBadges && msg.Medal != "" {
-			badge := fmt.Sprintf("[%s %d] ", msg.Medal, msg.MedalLevel)
-			spans = append(spans, ui.Span{Text: badge, Style: s.Of(s.FontSize(size-2), s.TextColor(p.accent))})
-			runes += utf8.RuneCountInString(badge)
-		}
-	}
-	for remaining != "" {
-		pos := -1
-		var chosen platforms.ChatEmote
-		var bitmap *ui.Bitmap
-		for _, emote := range msg.Emotes {
-			if emote.Text == "" {
-				continue
+	p := colors(ui.Current().Theme())
+	build := func() ui.Element {
+		remaining := msg.Text
+		var spans []ui.Span
+		var objects map[int]*ui.Bitmap
+		runes := 0
+		if len(compact) > 0 && compact[0] {
+			prefix := msg.User + "："
+			if a.library != nil && a.library.Preferences.ChatTime && !msg.Received.IsZero() {
+				prefix = msg.Received.Format("15:04") + " " + prefix
 			}
-			index := strings.Index(remaining, emote.Text)
-			if index >= 0 && (pos < 0 || index < pos) {
-				if img := a.cover(emote.URL); img != nil {
-					pos, chosen, bitmap = index, emote, img
+			spans = append(spans, ui.Span{Text: prefix, Style: s.Of(s.FontSize(size-1), s.FontWeight(600), s.TextColor(p.muted))})
+			runes = utf8.RuneCountInString(prefix)
+			if a.library != nil && a.library.Preferences.ChatBadges && msg.Medal != "" {
+				badge := fmt.Sprintf("[%s %d] ", msg.Medal, msg.MedalLevel)
+				spans = append(spans, ui.Span{Text: badge, Style: s.Of(s.FontSize(size-2), s.TextColor(p.accent))})
+				runes += utf8.RuneCountInString(badge)
+			}
+		}
+		for remaining != "" {
+			pos := -1
+			var chosen platforms.ChatEmote
+			var bitmap *ui.Bitmap
+			for _, emote := range msg.Emotes {
+				if emote.Text == "" {
+					continue
+				}
+				index := strings.Index(remaining, emote.Text)
+				if index >= 0 && (pos < 0 || index < pos) {
+					if img := a.emoteImage(emote.URL); img != nil {
+						pos, chosen, bitmap = index, emote, img
+					}
 				}
 			}
-		}
-		if pos < 0 {
-			spans = append(spans, ui.Span{Text: remaining})
-			break
-		}
-		if pos > 0 {
-			spans = append(spans, ui.Span{Text: remaining[:pos]})
-			runes += utf8.RuneCountInString(remaining[:pos])
-		}
-		spans = append(spans, ui.Span{Text: "\uFFFC", ObjectWidth: size * 1.65, ObjectHeight: size * 1.5, ObjectDescent: 3})
-		objects[runes] = bitmap
-		runes++
-		remaining = remaining[pos+len(chosen.Text):]
-	}
-	return ui.RichText(func() {
-		at := 0
-		for _, span := range spans {
-			if img := objects[at]; img != nil {
-				ui.Image(img).Fit(ui.Contain).Style(s.Width(span.ObjectWidth), s.Height(span.ObjectHeight), s.BaselineShift(-3))
-			} else {
-				ui.Text(span.Text)
+			if pos < 0 {
+				spans = append(spans, ui.Span{Text: remaining})
+				break
 			}
-			at += utf8.RuneCountInString(span.Text)
+			if pos > 0 {
+				spans = append(spans, ui.Span{Text: remaining[:pos]})
+				runes += utf8.RuneCountInString(remaining[:pos])
+			}
+			spans = append(spans, ui.Span{Text: "\uFFFC", ObjectWidth: size * 1.65, ObjectHeight: size * 1.5, ObjectDescent: 3})
+			if objects == nil {
+				objects = map[int]*ui.Bitmap{}
+			}
+			objects[runes] = bitmap
+			runes++
+			remaining = remaining[pos+len(chosen.Text):]
 		}
-	}).Style(s.FontSize(size), s.LineHeight(1.45), s.MaxWidth(maxWidth), s.TextColor(p.text)).Selectable().Tooltip(msg.Text)
+		return ui.RichText(func() {
+			at := 0
+			for _, span := range spans {
+				if img := objects[at]; img != nil {
+					ui.Image(img).Fit(ui.Contain).Style(s.Width(span.ObjectWidth), s.Height(span.ObjectHeight), s.BaselineShift(-3))
+				} else {
+					ui.Text(span.Text)
+				}
+				at += utf8.RuneCountInString(span.Text)
+			}
+		}).Style(s.FontSize(size), s.LineHeight(1.45), s.MaxWidth(maxWidth), s.TextColor(p.text)).Selectable().Tooltip(msg.Text)
+	}
+	if len(msg.Emotes) == 0 {
+		return build()
+	}
+	// 表情下载完成后递增 emoteRev，只重建含表情的可见 RichText 节点，不触发整页刷新。
+	emoteRev := a.emoteRevisionSignal()
+	return ui.Box().Style(s.MaxWidth(maxWidth)).Children(func() {
+		ui.Dynamic(func() {
+			emoteRev.Get()
+			build()
+		})
+	})
 }
 
 func (a *app) clearChat() {
@@ -658,4 +720,18 @@ func (a *app) clearChat() {
 	a.chatSeen = a.chatNext
 	a.chatList = roomListState{FollowEnd: true}
 	a.clearFlyingChat()
+}
+
+func (a *app) libraryPreferencesOrDefault() library.Preferences {
+	if a.library != nil {
+		return a.library.Preferences
+	}
+	return library.Preferences{}
+}
+
+func (a *app) emoteRevisionSignal() *ui.Signal[uint64] {
+	if a.emoteRev == nil {
+		a.emoteRev = ui.NewSignal(uint64(0))
+	}
+	return a.emoteRev
 }

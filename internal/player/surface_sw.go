@@ -143,8 +143,12 @@ func (s *softwareSurface) ReleaseFrame(pix []byte) {
 	}
 	s.mu.Lock()
 	s.free = append(s.free, pix)
+	// 归还缓冲不需要立刻唤醒渲染；只有此前因缓冲耗尽跳帧时才立即重试。
+	starved := s.dirty.Swap(false)
 	s.mu.Unlock()
-	s.notify()
+	if starved {
+		s.notify()
+	}
 }
 
 func (s *softwareSurface) releaseBuffer(pix []byte) {
@@ -185,4 +189,11 @@ func (s *softwareSurface) Metrics() RenderMetrics {
 	}
 }
 
-func (s *softwareSurface) Close() {}
+func (s *softwareSurface) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onFrame = nil
+	s.latest = nil
+	s.free = nil
+	s.buffers = 0
+}

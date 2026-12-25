@@ -34,20 +34,18 @@ func (a *app) captureReturnFrame() bool {
 	finish := func(frame *ui.Bitmap) { a.finishReturnCapture(timer, generation, frame) }
 	timer = time.AfterFunc(wait, func() { win.Update(func() { finish(nil) }) })
 	a.returnCapture = timer
-	select {
-	case a.playerOps <- func(p *player.Player) {
+	if a.tryEnqueuePlayerOp(playerOp{run: func(p *player.Player) {
 		if time.Now().After(expires) {
 			return
 		}
 		frame := capturePlayerReturnFrame(p)
 		win.Update(func() { finish(frame) })
-	}:
+	}}, 16) {
 		return true
-	default:
-		timer.Stop()
-		a.returnCapture = nil
-		return false
 	}
+	timer.Stop()
+	a.returnCapture = nil
+	return false
 }
 
 func capturePlayerReturnFrame(p *player.Player) *ui.Bitmap {

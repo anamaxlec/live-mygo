@@ -47,6 +47,7 @@ type followImport struct {
 	panel         viewState
 	rooms         []platforms.Room
 	selected      map[string]*ui.Signal[bool]
+	previewScroll *ui.ScrollState
 	message       string
 	busy, preview bool
 }
@@ -259,22 +260,22 @@ func (f *followImport) previewView(a *app) {
 			})
 		}
 	})
-	ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 18)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			for _, room := range f.rooms {
-				key := roomKey(room)
-				ui.Row().Key(key).Style(s.Height(44), s.Gap(14), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.line)).Children(func() {
-					if existing[key] {
-						ui.Text("已关注").Style(s.FontSize(12), s.TextColor(p.muted))
-						ui.Text(room.Anchor).Style(s.Grow(1), s.SingleLine(true), s.MinWidth(0))
-					} else {
-						ui.Checkbox(f.selected[key], room.Anchor).Label("导入 "+room.Platform.Name()+" "+room.ID).Style(s.Grow(1), s.MinWidth(0))
-					}
-					ui.Text(room.Platform.Name()+" · "+room.ID).Style(s.FontSize(12), s.TextColor(p.muted))
-				})
+	// 最多 1000 行使用虚拟化 List 而非 ScrollView 全量构建；复用单个滚动位置状态。
+	if f.previewScroll == nil {
+		f.previewScroll = ui.NewScrollState()
+	}
+	ui.List(f.rooms, func(room platforms.Room) string { return roomKey(room) }, func(room platforms.Room, _ ui.ListRow) {
+		key := roomKey(room)
+		ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Gap(14), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.line)).Children(func() {
+			if existing[key] {
+				ui.Text("已关注").Style(s.FontSize(12), s.TextColor(p.muted))
+				ui.Text(room.Anchor).Style(s.Grow(1), s.SingleLine(true), s.MinWidth(0))
+			} else {
+				ui.Checkbox(f.selected[key], room.Anchor).Label("导入 "+room.Platform.Name()+" "+room.ID).Style(s.Grow(1), s.MinWidth(0))
 			}
+			ui.Text(room.Platform.Name()+" · "+room.ID).Style(s.FontSize(12), s.TextColor(p.muted))
 		})
-	})
+	}).RowHeight(45).TrackScroll(f.previewScroll).Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 18))
 	ui.Row().Style(s.Height(60), s.Padding(0, 18), s.Align(s.Center), s.Gap(10)).Children(func() {
 		if len(f.rooms) == maxImportRooms {
 			ui.Text(fmt.Sprintf("每次最多导入 %d 个，请分批导入", maxImportRooms)).Style(s.FontSize(12), s.TextColor(p.muted))

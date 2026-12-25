@@ -53,25 +53,45 @@ func renderCaptionSprite(text string, w, h float32, color s.Color, prefs library
 	}, int(math.Ceil(float64(w+pad*2))), int(math.Ceil(float64(h+pad*2))), 2)
 	return ui.NewBitmap(img)
 }
+
+type spriteJob struct {
+	sprite *captionSprite
+	text   string
+	w, h   float32
+	color  s.Color
+	prefs  library.Preferences
+}
+
+const captionQueueSize = 128
+
+// captionSprite 把字图栅格化交给单个常驻后台 worker（串行保护共享字体图集）。
+// 队列有界：积压满时直接丢弃新字图任务，画面回退为即时绘制文字，不再拉起 goroutine 洪峰。
 func (a *app) captionSprite(text string, w, h float32, color s.Color, prefs library.Preferences) *captionSprite {
-	sprite := &captionSprite{width: float32(math.Ceil(float64(w + 8))), height: float32(math.Ceil(float64(h + 8))), style: spriteStyle(prefs)}
+	style := spriteStyle(prefs)
+	sprite := &captionSprite{width: float32(math.Ceil(float64(w + 8))), height: float32(math.Ceil(float64(h + 8))), style: style}
 	if a.ctx == nil {
 		sprite.bitmap.Store(renderCaptionSprite(text, w, h, color, prefs))
 		return sprite
 	}
-	if a.captionSlots == nil {
-		a.captionSlots = make(chan struct{}, 1)
+	if a.captionQueue == nil {
+		a.captionQueue = make(chan spriteJob, captionQueueSize)
+		queue := a.captionQueue
+		ctx := a.ctx
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case job := <-queue:
+					job.sprite.bitmap.Store(renderCaptionSprite(job.text, job.w, job.h, job.color, job.prefs))
+				}
+			}
+		}()
 	}
-	slots := a.captionSlots
-	go func() {
-		select {
-		case slots <- struct{}{}:
-		case <-a.ctx.Done():
-			return
-		}
-		defer func() { <-slots }()
-		sprite.bitmap.Store(renderCaptionSprite(text, w, h, color, prefs))
-	}()
+	select {
+	case a.captionQueue <- spriteJob{sprite: sprite, text: text, w: w, h: h, color: color, prefs: prefs}:
+	default:
+	}
 	return sprite
 }
 
@@ -177,6 +197,13 @@ func (a *app) renderBarrage(width, height float32) {
 	top, bottom, gap := float32(prefs.DanmakuTop), float32(prefs.DanmakuBottom), float32(prefs.DanmakuGap)
 	_, lineHeight := spanSize(captionSpan("字Ag", prefs, s.Hex("#ffffff")))
 	lanes := max(1, min(max(1, prefs.DanmakuLines), int((area.H*float32(prefs.DanmakuArea)-top-bottom)/(lineHeight+gap))))
+	var activeText []string
+	if prefs.DanmakuMerge && len(a.pendingCaptions) > 0 {
+		activeText = make([]string, len(a.captions))
+		for i, item := range a.captions {
+			activeText[i] = strings.TrimSpace(item.Text)
+		}
+	}
 	for _, msg := range a.pendingCaptions {
 		if len(a.captions) >= 64 {
 			break
@@ -187,9 +214,10 @@ func (a *app) renderBarrage(width, height float32) {
 		}
 		text := strings.ReplaceAll(string(runes), "\n", " ")
 		if prefs.DanmakuMerge {
+			trimmed := strings.TrimSpace(text)
 			duplicate := false
-			for _, item := range a.captions {
-				if strings.EqualFold(strings.TrimSpace(item.Text), strings.TrimSpace(text)) {
+			for _, existing := range activeText {
+				if strings.EqualFold(existing, trimmed) {
 					duplicate = true
 					break
 				}
@@ -215,6 +243,7 @@ func (a *app) renderBarrage(width, height float32) {
 		}
 		if lane >= 0 {
 			a.captions = append(a.captions, flyingCaption{ID: msg.ID, Text: text, Color: msg.Color, Lane: lane, Width: w, Height: h, Started: now, Sprite: a.captionSprite(text, w, h, captionColor(msg.Color, prefs.DanmakuColor), prefs)})
+			activeText = append(activeText, strings.TrimSpace(text))
 		}
 	}
 	a.pendingCaptions = nil

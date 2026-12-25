@@ -16,6 +16,34 @@ func (a *app) favoriteRooms() []platforms.Room {
 	if a.library == nil {
 		return nil
 	}
+	// 轻量指纹：不分配字符串地核对 Favorites 与置顶项，变化时才重新合并与排序。
+	hash := uint64(14695981039346656037)
+	mix := func(v uint64) {
+		hash ^= v
+		hash *= 1099511628211
+	}
+	for _, r := range a.library.Favorites {
+		for i := 0; i < len(r.Platform); i++ {
+			mix(uint64(r.Platform[i]))
+		}
+		for i := 0; i < len(r.ID); i++ {
+			mix(uint64(r.ID[i]))
+		}
+		if r.Live {
+			mix(1)
+		} else {
+			mix(0)
+		}
+		d := a.library.Details(r)
+		if d.Pinned {
+			mix(3)
+		} else {
+			mix(2)
+		}
+	}
+	if a.favRoomsValid && a.favRoomsHash == hash {
+		return a.favRoomsCache
+	}
 	rooms := append([]platforms.Room(nil), a.library.Favorites...)
 	for i, r := range rooms {
 		if fresh, ok := a.libraryRooms[roomKey(r)]; ok {
@@ -24,15 +52,24 @@ func (a *app) favoriteRooms() []platforms.Room {
 			rooms[i].Live = false
 		}
 	}
+	pinned := make(map[string]bool, len(rooms))
+	live := make(map[string]bool, len(rooms))
+	for _, r := range rooms {
+		k := roomKey(r)
+		pinned[k] = a.library.Details(r).Pinned
+		fresh, ok := a.libraryRooms[k]
+		live[k] = ok && fresh.Live
+	}
 	sort.SliceStable(rooms, func(i, j int) bool {
-		ip, jp := a.library.Details(rooms[i]).Pinned, a.library.Details(rooms[j]).Pinned
+		ip, jp := pinned[roomKey(rooms[i])], pinned[roomKey(rooms[j])]
 		if ip != jp {
 			return ip
 		}
-		x, xok := a.libraryRooms[roomKey(rooms[i])]
-		y, yok := a.libraryRooms[roomKey(rooms[j])]
-		return xok && x.Live && (!yok || !y.Live)
+		return live[roomKey(rooms[i])] && !live[roomKey(rooms[j])]
 	})
+	a.favRoomsValid = true
+	a.favRoomsHash = hash
+	a.favRoomsCache = rooms
 	return rooms
 }
 
@@ -139,6 +176,7 @@ func (a *app) canRefreshFavorites(force, notificationsOnly bool, now time.Time) 
 	return true
 }
 func (a *app) finishFavoriteRefresh(rooms []platforms.Room, results map[string]platforms.Room, now time.Time) {
+	a.favRoomsValid = false
 	a.libraryRefreshing = false
 	if !a.notificationRefresh {
 		a.libraryRefresh = now

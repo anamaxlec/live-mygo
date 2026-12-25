@@ -79,21 +79,22 @@ func TestFailedCoverCanRecoverWithoutPermanentLoading(t *testing.T) {
 		w.Write(imageData.Bytes())
 	}))
 	defer server.Close()
-	a := &app{coverLoading: map[string]bool{server.URL: true}, covers: map[string]coverThumbnail{}}
-	img, err := downloadCover(context.Background(), server.Client(), server.URL)
+	a := &app{covers: *newImageCacheState(roomCoverCacheLimit)}
+	a.covers.loading[server.URL] = true
+	img, err := downloadImage(context.Background(), server.Client(), server.URL)
 	if err == nil {
 		t.Fatal("错误状态被当成图片")
 	}
 	a.finishCover(server.URL, img)
-	if a.coverLoading[server.URL] || !time.Now().Before(a.coverRetry[server.URL]) {
+	if a.covers.loading[server.URL] || !time.Now().Before(a.covers.retry[server.URL]) {
 		t.Fatal("失败仍占用加载标记或没有冷却")
 	}
-	img, err = downloadCover(context.Background(), server.Client(), server.URL)
+	img, err = downloadImage(context.Background(), server.Client(), server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.finishCover(server.URL, img)
-	if a.covers[server.URL].bitmap == nil || !a.coverRetry[server.URL].IsZero() {
+	if a.covers.cache[server.URL].bitmap == nil || !a.covers.retry[server.URL].IsZero() {
 		t.Fatal("图片无法恢复")
 	}
 }

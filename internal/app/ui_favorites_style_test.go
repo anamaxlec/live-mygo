@@ -28,8 +28,8 @@ func TestFavoritesGrayOutOfflineCovers(t *testing.T) {
 	offline := platforms.Room{Platform: platforms.Douyu, ID: "2", Anchor: "离线主播", Title: "暂未开播", Live: false, Cover: "https://example.com/offline.jpg"}
 	a.library.Favorites = []platforms.Room{live, offline}
 	a.libraryRooms = map[string]platforms.Room{roomKey(live): live, roomKey(offline): offline}
-	a.covers[live.Cover] = coverThumbnail{bitmap: cover}
-	a.covers[offline.Cover] = coverThumbnail{bitmap: cover}
+	a.imageCache(roomCoverKind).cache[live.Cover] = coverThumbnail{bitmap: cover}
+	a.imageCache(roomCoverKind).cache[offline.Cover] = coverThumbnail{bitmap: cover}
 
 	tester := ui.NewTester(a.view, 1180, 800)
 	tester.Frame()

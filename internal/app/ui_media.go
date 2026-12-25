@@ -13,7 +13,7 @@ func (a *app) mediaInfo() mygo.NowPlayingInfo {
 	if a.stats.Paused {
 		state = mygo.PlaybackPaused
 	}
-	artwork := a.covers[a.targetRoom.Cover].data
+	artwork := a.imageCache(roomCoverKind).cache[a.targetRoom.Cover].data
 	if len(artwork) == 0 {
 		artwork = appIconPNG
 	}

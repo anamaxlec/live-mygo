@@ -87,7 +87,7 @@ func (a *app) saveCapture(record bool) {
 			if filepath.Ext(path) == "" {
 				path += extension
 			}
-			a.doPlayer(func(p *player.Player) error {
+			a.doPlayerCritical(func(p *player.Player) error {
 				if record {
 					return p.StartRecording(path)
 				}
@@ -135,7 +135,7 @@ func (a *app) stopRecording() {
 	}
 	a.recordingPath, a.recordingUntil = "", time.Time{}
 	a.captureBusy = true
-	a.doPlayer(func(p *player.Player) error { return p.StopRecording(path) }, func(err error) {
+	a.doPlayerCritical(func(p *player.Player) error { return p.StopRecording(path) }, func(err error) {
 		a.captureBusy = false
 		if err != nil {
 			a.toast = "片段未完整保存：" + err.Error()

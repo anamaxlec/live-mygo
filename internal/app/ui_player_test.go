@@ -205,17 +205,17 @@ func TestEmbeddedControlsHideAfterInactivity(t *testing.T) {
 
 func TestSpaceOnVideoPausesInsteadOfOnlyActivatingContainer(t *testing.T) {
 	state, _ := library.Load(filepath.Join(t.TempDir(), "library.json"))
-	a := &app{library: state, page: "player", focusMode: true, shown: true, title: "测试直播", controlsUntil: time.Unix(1_000_000, 0).Add(time.Hour), player: &player.Player{}, playerOps: make(chan func(*player.Player), 2)}
+	a := &app{library: state, page: "player", focusMode: true, shown: true, title: "测试直播", controlsUntil: time.Unix(1_000_000, 0).Add(time.Hour), player: &player.Player{}}
 	tester := ui.NewTester(a.view, 1180, 780)
 	if err := tester.Click("直播画面，双击切换全屏"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Key(0, ui.KeySpace)
-	if !a.stats.Paused || len(a.playerOps) != 1 {
-		t.Fatalf("Space 没有准确触发一次暂停：paused=%v commands=%d", a.stats.Paused, len(a.playerOps))
+	if !a.stats.Paused || a.pendingPlayerOpsCount() != 1 {
+		t.Fatalf("Space 没有准确触发一次暂停：paused=%v commands=%d", a.stats.Paused, a.pendingPlayerOpsCount())
 	}
 	tester.Key(0, ui.KeySpace)
-	if a.stats.Paused || len(a.playerOps) != 2 {
+	if a.stats.Paused || a.pendingPlayerOpsCount() != 2 {
 		t.Fatal("第二次 Space 没有恢复播放")
 	}
 }

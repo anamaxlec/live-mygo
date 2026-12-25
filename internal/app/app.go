@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -34,6 +36,12 @@ type app struct {
 	channelState                  channelCardState
 	mainView, settingsPanel       viewState
 	chatRevision, captionRevision *ui.Signal[uint64]
+	videoFramePending             atomic.Bool
+	emoteRev                      *ui.Signal[uint64]
+	favRoomsValid                 bool
+	favRoomsHash                  uint64
+	favRoomsCache                 []platforms.Room
+	chatFilter                    library.FilterCache
 	monitorBarHeld                bool
 	companion                     bool
 	companionBounds               mygo.Rectangle
@@ -49,7 +57,10 @@ type app struct {
 	player                                                     *player.Player
 	videoBitmap                                                *ui.Bitmap
 	videoPix                                                   []byte
-	playerOps                                                  chan func(*player.Player)
+	playerOpsMu                                                sync.Mutex
+	playerOps                                                  []playerOp
+	playerWake                                                 chan struct{}
+	lastAppliedSurfaceShow                                     *bool
 	vault                                                      *accounts.Vault
 	client                                                     *platforms.Client
 	ctx                                                        context.Context
@@ -101,13 +112,9 @@ type app struct {
 	chatList                                                   roomListState
 	chatNext                                                   uint64
 	iconSet, iconDark                                          bool
-	covers                                                     map[string]coverThumbnail
-	coverOrder                                                 []string
-	coverSlots                                                 chan struct{}
-	coverLoading                                               map[string]bool
-	coverReady                                                 map[string]*ui.Signal[*ui.Bitmap]
-	coverRetry                                                 map[string]time.Time
-	captionSlots                                               chan struct{}
+	covers                                                     imageCacheState
+	emotes                                                     imageCacheState
+	captionQueue                                               chan spriteJob
 	libraryRooms                                               map[string]platforms.Room
 	libraryRefresh                                             time.Time
 	libraryRefreshing                                          bool
@@ -241,7 +248,6 @@ func Run(version string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &app{ctx: ctx, cancel: cancel, opts: o, started: time.Now(), volume: 60, platformLabel: "哔哩哔哩", roomInput: o.room, status: "正在初始化播放器", title: "输入房间号或直播间链接", accountStatus: map[platforms.Platform]string{}}
-	a.playerOps = make(chan func(*player.Player), 64)
 	if o.mute {
 		a.volume = 0
 	}
@@ -268,9 +274,8 @@ func Run(version string) {
 	if a.page == string(platforms.FLive) {
 		a.platformLabel = platforms.FLive.Name()
 	}
-	a.covers = map[string]coverThumbnail{}
-	a.coverSlots = make(chan struct{}, 4)
-	a.coverLoading = map[string]bool{}
+	a.covers = *newImageCacheState(roomCoverCacheLimit)
+	a.emotes = *newImageCacheState(chatEmoteCacheLimit)
 	a.categories = map[platforms.Platform][]platforms.Category{}
 	a.categoryLoading = map[platforms.Platform]bool{}
 	mygo.App.SetName("Live MyGo")
@@ -309,7 +314,7 @@ func (a *app) start() {
 	a.win.OnResize(a.windowResized)
 	a.win.OnFocus(func() {
 		if a.surface != nil {
-			a.surface.Show(a.surfaceShouldShow())
+			a.setSurfaceShown(a.surfaceShouldShow())
 		}
 		if a.watchButtonsHidden {
 			a.reapplyWindowButtons()
@@ -320,9 +325,7 @@ func (a *app) start() {
 	})
 	a.win.OnMinimize(func() {
 		a.minimized = true
-		if a.surface != nil {
-			a.surface.Show(false)
-		}
+		a.setSurfaceShown(false)
 		for _, viewer := range a.allPlaybackWindows() {
 			if viewer.embedded && !viewer.closing && viewer.player != nil {
 				viewer.surface.Show(false)
@@ -332,7 +335,7 @@ func (a *app) start() {
 	a.win.OnRestore(func() {
 		a.minimized = false
 		if a.surface != nil {
-			a.surface.Show(a.surfaceShouldShow())
+			a.setSurfaceShown(a.surfaceShouldShow())
 		}
 		a.win.Invalidate()
 		a.doPlayer(func(*player.Player) error { return nil }, nil)
@@ -433,29 +436,133 @@ func (a *app) runPlayer(surface player.VideoSurface) {
 			p.Close()
 			a.win.Update(func() { defer a.refreshUI(); a.surface.Close(); close(a.playerDone) })
 			return
-		case job := <-a.playerOps:
-			job(p)
+		case <-a.wakePlayer():
+			for _, job := range a.takePlayerOps() {
+				job.run(p)
+			}
 		case <-tick.C:
 			a.acceptStats(p.Stats())
 		}
 	}
 }
 
+type playerOp struct {
+	key string // 非空表示同键可合并（如 set volume），只保留最新一次
+	run func(*player.Player)
+}
+
+func (a *app) wakePlayer() chan struct{} {
+	a.playerOpsMu.Lock()
+	defer a.playerOpsMu.Unlock()
+	if a.playerWake == nil {
+		a.playerWake = make(chan struct{}, 1)
+	}
+	return a.playerWake
+}
+
+func (a *app) signalPlayer() {
+	ch := a.wakePlayer()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func (a *app) tryEnqueuePlayerOp(op playerOp, maxPending int) bool {
+	a.playerOpsMu.Lock()
+	if len(a.playerOps) >= maxPending {
+		a.playerOpsMu.Unlock()
+		return false
+	}
+	a.playerOps = append(a.playerOps, op)
+	a.playerOpsMu.Unlock()
+	a.signalPlayer()
+	return true
+}
+
+func (a *app) enqueuePlayerOp(op playerOp, coalesce bool) {
+	a.playerOpsMu.Lock()
+	if coalesce && op.key != "" {
+		for i := range a.playerOps {
+			if a.playerOps[i].key == op.key {
+				a.playerOps[i] = op
+				a.playerOpsMu.Unlock()
+				a.signalPlayer()
+				return
+			}
+		}
+	}
+	a.playerOps = append(a.playerOps, op)
+	a.playerOpsMu.Unlock()
+	a.signalPlayer()
+}
+
+func (a *app) takePlayerOps() []playerOp {
+	a.playerOpsMu.Lock()
+	defer a.playerOpsMu.Unlock()
+	if len(a.playerOps) == 0 {
+		return nil
+	}
+	out := make([]playerOp, len(a.playerOps))
+	copy(out, a.playerOps)
+	a.playerOps = a.playerOps[:0]
+	return out
+}
+
+func (a *app) pendingPlayerOpsCount() int {
+	a.playerOpsMu.Lock()
+	defer a.playerOpsMu.Unlock()
+	return len(a.playerOps)
+}
+
+// doPlayer 投递可合并的非关键指令（音量、静音、vid 等）：同键在队列中只留最新值，UI 线程永不阻塞。
 func (a *app) doPlayer(operation func(*player.Player) error, after func(error)) {
+	a.doPlayerKeyed("", operation, after)
+}
+
+func (a *app) doPlayerKeyed(key string, operation func(*player.Player) error, after func(error)) {
 	if a.player == nil || a.closing {
 		return
 	}
-	a.playerOps <- func(p *player.Player) {
+	a.enqueuePlayerOp(playerOp{key: key, run: func(p *player.Player) {
 		err := operation(p)
 		if after != nil {
 			a.win.Update(func() {
-				defer a.refreshUI()
 				if !a.closing {
 					after(err)
 				}
+				a.refreshUI()
 			})
 		}
+	}}, true)
+}
+
+// doPlayerCritical 用于换流、停止、暂停、截图与录制等关键状态指令：保证按序送达，不合并也不丢弃。
+func (a *app) doPlayerCritical(operation func(*player.Player) error, after func(error)) {
+	if a.player == nil || a.closing {
+		return
 	}
+	a.enqueuePlayerOp(playerOp{run: func(p *player.Player) {
+		err := operation(p)
+		if after != nil {
+			a.win.Update(func() {
+				if !a.closing {
+					after(err)
+				}
+				a.refreshUI()
+			})
+		}
+	}}, false)
+}
+
+func playerCommandKey(args []string) string {
+	if len(args) >= 3 && args[0] == "set" {
+		switch args[1] {
+		case "volume", "mute", "vid":
+			return args[0] + " " + args[1]
+		}
+	}
+	return ""
 }
 
 func (a *app) platform() platforms.Platform {
@@ -606,7 +713,7 @@ func (a *app) resolveRoom(source platforms.Platform, input string, quality int, 
 				a.renderedAtStart = a.surface.Metrics().RenderedFrames
 			}
 			audioOnly := a.audioOnly()
-			a.doPlayer(func(p *player.Player) error {
+			a.doPlayerCritical(func(p *player.Player) error {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
@@ -710,7 +817,7 @@ func (a *app) playFile(path string) {
 	})
 }
 func (a *app) command(args ...string) {
-	a.doPlayer(func(p *player.Player) error { return p.Command(args...) }, func(err error) {
+	a.doPlayerKeyed(playerCommandKey(args), func(p *player.Player) error { return p.Command(args...) }, func(err error) {
 		if err != nil {
 			a.status = err.Error()
 		}
@@ -749,9 +856,13 @@ func (a *app) stop() {
 
 func (a *app) acceptStats(stats player.Stats) {
 	a.win.Update(func() {
-		before, status, shown, frame := a.stats, a.status, a.shown, a.firstFrameMS
+		before, status, shown, frame, decodedBefore := a.stats, a.status, a.shown, a.firstFrameMS, a.decodedMS
 		defer func() {
-			if status != a.status || shown != a.shown || frame != a.firstFrameMS || stats.Paused != before.Paused || stats.Muted != before.Muted || stats.Width != before.Width || stats.Height != before.Height || stats.Visible != before.Visible {
+			// 1s 轮询只把展示/状态相关变化广播给 Signal；Position/FPS/AVSync 等采样值照常更新 a.stats 供诊断读取，不触发整页重建。
+			if status != a.status || shown != a.shown || frame != a.firstFrameMS || decodedBefore != a.decodedMS ||
+				stats.Paused != before.Paused || stats.Muted != before.Muted || stats.Width != before.Width || stats.Height != before.Height ||
+				stats.Visible != before.Visible || stats.Idle != before.Idle || stats.Error != before.Error ||
+				stats.Hardware != before.Hardware || stats.VideoCodec != before.VideoCodec || stats.AudioCodec != before.AudioCodec {
 				a.refreshUI()
 			}
 		}()
@@ -759,7 +870,7 @@ func (a *app) acceptStats(stats player.Stats) {
 			return
 		}
 		if a.surface != nil {
-			a.surface.Show(a.surfaceShouldShow())
+			a.setSurfaceShown(a.surfaceShouldShow())
 		}
 		wasPaused := a.stats.Paused
 		a.stats = stats

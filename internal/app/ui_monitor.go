@@ -421,7 +421,7 @@ func (a *app) adoptStream(room platforms.Room, s *platforms.Stream) {
 		a.renderedAtStart = a.surface.Metrics().RenderedFrames
 	}
 	audioOnly := a.audioOnly()
-	a.doPlayer(func(p *player.Player) error {
+	a.doPlayerCritical(func(p *player.Player) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -761,7 +761,7 @@ func (a *app) monitorTile(room platforms.Room, frame, canvas ui.Rect, immersive 
 		if !viewer.surface.SetBounds(float64(frame.X), float64(frame.Y), float64(frame.W), float64(frame.H), float64(height)) {
 			schedule(c, 12*time.Millisecond)
 		}
-		viewer.surface.Show(viewer.surfaceShouldShow())
+		viewer.setSurfaceShown(viewer.surfaceShouldShow())
 	}
 }
 

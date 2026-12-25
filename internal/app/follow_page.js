@@ -57,10 +57,21 @@ try {
         : ".DyCareLiveListCover, .DyCareLiveRecord");
 } catch (e) {}
 const cardTotal = cards ? cards.length : 0;
+const excludedCards = [];
+const excludedIDs = {};
 for (const card of cards || []) {
     if (rows.length >= 1000) break;
     if (douyu && (card.closest(".Recommend-layoutContainer") ||
         !card.querySelector(".DyCareLiveListCover-groupEdit, .DyCareLiveRecord-groupEdit"))) {
+        // 记录被排除的卡片及其直播间链接，步骤 3 的通用兜底不能再把它们捞回来。
+        excludedCards.push(card);
+        try {
+            const links = card.matches && card.matches("a[href]") ? [card] : card.querySelectorAll("a[href]");
+            for (const link of links || []) {
+                const match = String(link.href || "").match(/^https?:\/\/(?:www\.)?douyu\.com\/([a-z0-9_]{1,40})\/?(?:[?#]|$)/i);
+                if (match) excludedIDs[match[1]] = true;
+            }
+        } catch (e) {}
         skipped++;
         continue;
     }
@@ -100,7 +111,16 @@ try {
         const match = href.match(bili
             ? /^https?:\/\/live\.bilibili\.com\/([1-9]\d{0,15})\/?(?:[?#]|$)/i
             : /^https?:\/\/(?:www\.)?douyu\.com\/([a-z0-9_]{1,40})\/?(?:[?#]|$)/i);
-        if (!match) continue;
+        if (!match || excludedIDs[match[1]]) continue;
+        let excluded = false;
+        try {
+            for (const card of excludedCards) {
+                if (card === link || (card.contains && card.contains(link))) { excluded = true; break; }
+            }
+            if (!excluded && link.closest && (link.closest(".Recommend-layoutContainer") ||
+                link.closest("nav, header, footer, aside, .DyHeader, .DyFooter, .DySidebar"))) excluded = true;
+        } catch (e) {}
+        if (excluded) continue;
         let name = "";
         try {
             const label = link.querySelector(".anchor-name") ||

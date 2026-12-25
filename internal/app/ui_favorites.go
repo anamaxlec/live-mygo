@@ -168,7 +168,8 @@ func (a *app) canRefreshFavorites(force, notificationsOnly bool, now time.Time) 
 		return false
 	}
 	if a.libraryRefreshing {
-		if !notificationsOnly && a.notificationRefresh {
+		// 任何进行中的刷新（含通知轮询）都不并发启动或覆写状态位，全量请求排队等它结束。
+		if !notificationsOnly {
 			a.fullRefreshPending = true
 		}
 		return false

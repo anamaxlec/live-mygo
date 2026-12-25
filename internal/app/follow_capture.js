@@ -97,12 +97,21 @@
                 if (typeof v === "number" || typeof v === "string") { id = String(v); break; }
             }
         }
-        if (id) add(p, id, name);
+        // 斗鱼混排接口里常有带 roomid 但没有主播名的无关字段，无主播名一律丢弃。
+        if (id && (p !== "douyu" || name)) add(p, id, name);
         for (const k in value) {
             if (!Object.prototype.hasOwnProperty.call(value, k)) continue;
             const v = value[k];
             if (v && typeof v === "object") scan(p, v, depth + 1, budget);
         }
+    }
+
+    function ingestData(rawURL, data) {
+        const p = platform();
+        if (!p || data == null || typeof data !== "object") return;
+        if (!followRequest(rawURL)) return;
+        store.responses++;
+        scan(p, data, 0, { n: 4000 });
     }
 
     function ingest(rawURL, text) {
@@ -152,8 +161,14 @@
             try {
                 xhr.addEventListener("load", function () {
                     try {
-                        if (xhr.responseType && xhr.responseType !== "text") return;
-                        ingest(xhr.responseURL || xhr.__mygoFollowURL, xhr.responseText);
+                        const url = xhr.responseURL || xhr.__mygoFollowURL;
+                        const type = xhr.responseType || "";
+                        if (type === "json") {
+                            if (xhr.response != null) ingestData(url, xhr.response);
+                            return;
+                        }
+                        if (type && type !== "text") return;
+                        ingest(url, xhr.responseText);
                     } catch (e) {}
                 });
             } catch (e) {}

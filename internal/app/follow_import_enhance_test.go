@@ -356,3 +356,139 @@ func TestFollowImportAutoScrollStopsAtBottom(t *testing.T) {
 	}
 	f2.stopScroll()
 }
+
+func TestFollowPageSkipsRecommendedAndNavigationLinksInFallback(t *testing.T) {
+	// 回归：DOM 卡片扫描已排除的斗鱼推荐位与导航/页脚链接，通用兜底不能把它们再捞回 rows。
+	setup := `
+var location = {origin:"https://www.douyu.com", pathname:"/directory/myFollow", hash:""};
+var goodAnchor = {href:"https://www.douyu.com/1001", textContent:"关注主播甲", querySelector:function(){return null;}, closest:function(){return null;}};
+var recAnchor = {href:"https://www.douyu.com/9999", textContent:"推荐主播", querySelector:function(){return null;}, closest:function(){return null;}};
+var navAnchor = {href:"https://www.douyu.com/8888", textContent:"导航", querySelector:function(){return null;}, closest:function(s){ return s.indexOf("nav") === 0 ? {} : null; }};
+var goodCard = {
+  closest: function(){ return null; },
+  matches: function(){ return false; },
+  querySelectorAll: function(){ return [goodAnchor]; },
+  querySelector: function(s){
+    if (s.indexOf("-groupEdit") >= 0) return {textContent:""};
+    return {textContent:"关注主播甲"};
+  }
+};
+var recCard = {
+  closest: function(s){ return s === ".Recommend-layoutContainer" ? {} : null; },
+  matches: function(){ return false; },
+  querySelectorAll: function(){ return [recAnchor]; },
+  querySelector: function(){ return null; }
+};
+var document = {
+  querySelector: function(){ return null; },
+  querySelectorAll: function(s){
+    if (s === ".DyCareLiveListCover, .DyCareLiveRecord") return [goodCard, recCard];
+    if (s === "a[href]") return [goodAnchor, recAnchor, navAnchor];
+    return [];
+  }
+};
+`
+	v := runFollowJS(t, setup, "(function(){\n"+followPageScript+"\n})()")
+	read, err := followPageResult(platforms.Douyu, v.Export())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read.Rooms) != 1 || read.Rooms[0].ID != "1001" || read.Rooms[0].Anchor != "关注主播甲" || read.Skipped != 1 {
+		t.Fatalf("推荐位或导航链接被兜底捞回：%+v", read)
+	}
+}
+
+func TestFollowCaptureDouyuNeedsAnchorAndHandlesJSONXHR(t *testing.T) {
+	setup := `
+var location = {origin:"https://www.douyu.com", pathname:"/directory/myFollow", hash:""};
+var document = {readyState:"complete", addEventListener:function(){}, querySelector:function(){return null;}, querySelectorAll:function(){return [];}};
+function XMLHttpRequest(){ this.listeners = {}; }
+XMLHttpRequest.prototype.open = function(m, u){ this.__url = u; };
+XMLHttpRequest.prototype.send = function(){};
+XMLHttpRequest.prototype.addEventListener = function(name, fn){ this.listeners[name] = fn; };
+globalThis.fetch = function(){
+  return Promise.resolve({ clone: function(){ return { text: function(){ return Promise.resolve(JSON.stringify({
+    data: { list: [ {rid:123, uname:"斗鱼甲"}, {rid:456, uname:""}, {rid:789} ] }
+  })); } }; } });
+};
+`
+	vm := goja.New()
+	if _, err := vm.RunString(setup + "\n(function(){\n" + followCaptureScript + "\n})();"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vm.RunString(`
+fetch("https://www.douyu.com/wbapi/web/follow/getFollowList?page=1");
+var x = new XMLHttpRequest();
+x.open("GET", "https://www.douyu.com/wbapi/web/follow/getFollowList?page=2");
+x.responseType = "json";
+x.send();
+x.response = { data: { list: [ { rid: 555, uname: "json甲" } ] } };
+x.listeners.load();
+`); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		v, _ := vm.RunString("__mygoFollowCapture.responses")
+		if v != nil && v.ToInteger() >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("旁路未捕获 fetch 或 JSON XHR")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	out, err := vm.RunString("JSON.stringify({keys: __mygoFollowCapture.keys, rows: __mygoFollowCapture.rows})")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Keys []string
+		Rows map[string]struct{ ID, Anchor string }
+	}
+	if err = json.Unmarshal([]byte(out.String()), &got); err != nil {
+		t.Fatal(err, out.String())
+	}
+	if len(got.Keys) != 2 {
+		t.Fatalf("无主播名的斗鱼条目应被丢弃，实际：%s", out.String())
+	}
+	if row, ok := got.Rows["douyu:123"]; !ok || row.Anchor != "斗鱼甲" {
+		t.Fatal("有效条目丢失", out.String())
+	}
+	if row, ok := got.Rows["douyu:555"]; !ok || row.Anchor != "json甲" {
+		t.Fatal("responseType=json 的 XHR 未捕获", out.String())
+	}
+	if _, ok := got.Rows["douyu:456"]; ok {
+		t.Fatal("空主播名条目不应入库", out.String())
+	}
+	if _, ok := got.Rows["douyu:789"]; ok {
+		t.Fatal("无主播名的 rid 条目不应入库", out.String())
+	}
+}
+
+func TestFavoriteRefreshQueuesFullRefreshDuringNotificationPoll(t *testing.T) {
+	a := polishApp(t)
+	a.library.Favorites = []platforms.Room{{Platform: platforms.Douyu, ID: "1"}}
+	now := time.Now()
+	a.libraryRefreshing = true
+	a.notificationRefresh = true
+	if a.canRefreshFavorites(true, false, now) {
+		t.Fatal("通知轮询进行中不应启动全量刷新")
+	}
+	if !a.fullRefreshPending || !a.notificationRefresh {
+		t.Fatal("全量刷新应排队且不得覆写通知轮询状态位")
+	}
+	if a.canRefreshFavorites(false, true, now) {
+		t.Fatal("进行中的刷新期间不应再启动通知轮询")
+	}
+	if !a.notificationRefresh {
+		t.Fatal("通知轮询状态位被覆写")
+	}
+	a.finishFavoriteRefresh(a.library.Favorites, nil, now)
+	if a.notificationRefresh || !a.fullRefreshPending {
+		t.Fatal("通知轮询结束后应保留排队的全量刷新")
+	}
+	if !a.canRefreshFavorites(true, false, now) {
+		t.Fatal("通知轮询结束后应放行排队的全量刷新")
+	}
+}

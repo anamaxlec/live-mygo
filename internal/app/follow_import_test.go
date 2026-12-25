@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -206,5 +207,68 @@ func TestFollowImportCombinesPagesWithoutReselecting(t *testing.T) {
 	}
 	if len(f.rooms) != maxImportRooms || len(f.selected) != maxImportRooms {
 		t.Fatal("连续读取超过预览上限")
+	}
+}
+
+func TestFollowPageRowBoundaries(t *testing.T) {
+	row := func(id, anchor string) string {
+		return `{"id":"` + id + `","anchor":"` + anchor + `"}`
+	}
+	rooms, err := followPageRooms(platforms.Douyu, `{"platform":"douyu","rows":[`+row("123", "甲")+`]}`)
+	if err != nil || len(rooms) != 1 || rooms[0].Anchor != "甲" {
+		t.Fatal(rooms, err)
+	}
+	// 无效房间号与超长昵称逐条过滤，保留其余有效行。
+	rooms, err = followPageRooms(platforms.Douyu, `{"platform":"douyu","rows":[`+row("0", "零")+`,`+row("myFollow", "页")+`,`+row("123", strings.Repeat("甲", 321))+`]}`)
+	if err == nil || len(rooms) > 0 {
+		t.Fatal("无效行不应导入", rooms, err)
+	}
+	rows, err := followPageRooms(platforms.Douyu, `{"platform":"douyu","rows":[`+row("123", strings.Repeat("甲", 321))+`,`+row("456", "乙")+`]}`)
+	if err != nil || len(rows) != 1 || rows[0].ID != "456" {
+		t.Fatal("超长昵称应跳过而非整页失败", rows, err)
+	}
+	if _, err := followPageRooms(platforms.Douyu, nil); err == nil {
+		t.Fatal("空结果应报错")
+	}
+	if _, err := followPageRooms(platforms.Huya, `{"platform":"huya","rows":[`+row("1", "甲")+`]}`); err == nil {
+		t.Fatal("不支持的平台应报错")
+	}
+	var many strings.Builder
+	many.WriteString(`{"platform":"douyu","rows":[`)
+	for i := 1; i <= maxImportRooms+1; i++ {
+		if i > 1 {
+			many.WriteByte(',')
+		}
+		many.WriteString(row(strconv.Itoa(i), ""))
+	}
+	many.WriteString(`]}`)
+	if _, err := followPageRooms(platforms.Douyu, many.String()); err == nil {
+		t.Fatal("超过单次上限应报错")
+	}
+}
+
+func TestImportRoomNameNormalization(t *testing.T) {
+	if r := importRoom(platforms.Douyu, "7", "  甲\t\n乙  "); r.Anchor != "甲 乙" || r.Title != "直播间 7" || r.Platform != platforms.Douyu {
+		t.Fatal(r)
+	}
+	if r := importRoom(platforms.Douyu, "7", "\x00 \t"); r.Anchor != "斗鱼 7" {
+		t.Fatal(r)
+	}
+}
+
+func TestClipboardRoomsRejectsBadLinksAndCaps(t *testing.T) {
+	bad := transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte("https://www.douyu.com:8443/9 https://user@www.douyu.com/9"))))
+	if rooms := clipboardRooms(bad); len(rooms) != 0 {
+		t.Fatal("带端口或用户信息的地址不应导入", rooms)
+	}
+	var text strings.Builder
+	for i := 1; i <= maxImportRooms+5; i++ {
+		text.WriteString("https://www.douyu.com/")
+		text.WriteString(strconv.Itoa(500000 + i))
+		text.WriteByte('\n')
+	}
+	data := transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte(text.String()))))
+	if rooms := clipboardRooms(data); len(rooms) != maxImportRooms {
+		t.Fatal("剪贴板导入未限制上限", len(rooms))
 	}
 }

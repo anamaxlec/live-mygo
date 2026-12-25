@@ -65,9 +65,20 @@ type followImport struct {
 	scrolling      bool
 	scrollStop     chan struct{}
 	scrollInterval time.Duration
-	// 测试注入点：默认走 web.Page().EvalContext 与 win.Update。
-	eval     func(context.Context, string) (any, error)
-	dispatch func(func())
+	// 自动同步状态机（阶段与进度在 UI 线程提交）。
+	phase           followPhase
+	progress        followProgress
+	autoSyncStarted bool
+	pollInterval    time.Duration
+	loginInterval   time.Duration
+	// 测试注入点：默认走 web.Page().EvalContext、win.Update、会话 Cookie 与 Vault。
+	eval        func(context.Context, string) (any, error)
+	dispatch    func(func())
+	cookiesFn   func() ([]accounts.Cookie, error)
+	navigateFn  func(string)
+	saveLoginFn func(platforms.Platform, []accounts.Cookie) error
+	probeFn     func() (followSnapshot, error)
+	onProgress  func(followProgress)
 }
 
 func (f *followImport) post(fn func()) {
@@ -208,25 +219,26 @@ func (a *app) openFollowImport(p platforms.Platform, rooms []platforms.Room) {
 		if ctx.Err() != nil {
 			return
 		}
+		initial := followPhaseSyncing
+		if !reuse {
+			initial = followPhaseLogin
+		}
 		f.post(func() {
 			if ctx.Err() != nil {
 				return
 			}
 			f.busy = false
 			// 先装好导航限制并恢复会话，避免匿名首屏和登录后的请求互相覆盖。
-			if loadErr := f.web.Page().LoadURL(followURL(p)); loadErr != nil {
+			target := followURL(p)
+			if initial == followPhaseLogin {
+				target = p.LoginURL()
+			}
+			if loadErr := f.web.Page().LoadURL(target); loadErr != nil {
 				f.message = "页面加载失败，请重试"
-			} else {
-				switch {
-				case err != nil:
-					f.message = "未能恢复登录，请在本窗口登录"
-				case !reuse && len(cookies) == 0 && cookies != nil:
-					f.message = "本地登录已过期，请在本窗口重新登录后点「保存登录」"
-				case !reuse:
-					f.message = "尚未保存登录，请在本窗口登录后点「保存登录」"
-				}
 			}
 			f.panel.refresh()
+			// 已保存登录：直接打开关注页并自动同步；未登录/已过期：在登录页等待，登录后自动保存并继续。
+			f.startAutoSync(a, initial, "")
 		})
 	}()
 }

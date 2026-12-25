@@ -4,7 +4,7 @@
 // 不改写响应、不读取 Cookie 或页面存储。
 (function () {
     if (globalThis.__mygoFollowCapture) return;
-    const store = globalThis.__mygoFollowCapture = { rows: {}, keys: [], responses: 0 };
+    const store = globalThis.__mygoFollowCapture = { rows: {}, keys: [], responses: 0, meta: null };
 
     function platform() {
         const origin = location.origin, path = location.pathname, hash = location.hash;
@@ -106,15 +106,79 @@
         }
     }
 
-    function ingestData(rawURL, data) {
+    const metaFields = {
+        page: ["page", "pageNo", "pageNum", "page_no", "page_num", "currentPage", "curPage"],
+        totalPage: ["totalPage", "total_page", "pageCount", "page_count", "totalPages", "total_pages"],
+        total: ["total", "totalCount", "total_count", "totalNum", "total_num", "count"],
+        ps: ["ps", "pageSize", "page_size", "size", "limit"]
+    };
+
+    // 从分页响应里找当前页/总页数/总数/页大小，供页面内自动同步翻页使用。
+    function scanMeta(data) {
+        const found = {};
+        const budget = { n: 400 };
+        function walk(v, depth) {
+            if (v == null || typeof v !== "object" || depth > 3 || budget.n <= 0) return;
+            if (Array.isArray(v)) {
+                for (let i = 0; i < v.length && i < 20 && budget.n > 0; i++) walk(v[i], depth + 1);
+                return;
+            }
+            budget.n--;
+            for (const field in metaFields) {
+                if (found[field] != null) continue;
+                const names = metaFields[field];
+                for (let i = 0; i < names.length; i++) {
+                    const x = v[names[i]];
+                    if (typeof x === "number" && isFinite(x) && x >= 0) { found[field] = x; break; }
+                    if (typeof x === "string" && /^\d+$/.test(x)) { found[field] = parseInt(x, 10); break; }
+                }
+            }
+            for (const k in v) {
+                if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+                const child = v[k];
+                if (child && typeof child === "object") walk(child, depth + 1);
+            }
+        }
+        walk(data, 0);
+        return found;
+    }
+
+    function pageFromURL(url) {
+        const m = String(url || "").match(/[?&](?:page|pn|pageNum|page_no|pageNo)=([0-9]+)/);
+        return m ? parseInt(m[1], 10) : 0;
+    }
+
+    function recordMeta(p, rawURL, data, method) {
+        if (!followRequest(rawURL)) return;
+        const found = scanMeta(data);
+        let page = found.page || pageFromURL(rawURL) || 0;
+        let totalPage = found.totalPage || 0;
+        if (!totalPage && found.total && found.ps) totalPage = Math.ceil(found.total / found.ps);
+        if (totalPage > 50) totalPage = 50;
+        const prev = store.meta;
+        // 已有分页元信息时，不让缺少页码的附带请求覆盖它。
+        if (prev && prev.platform === p && prev.url && prev.totalPage > 1 && !page) return;
+        store.meta = {
+            platform: p,
+            url: String(rawURL),
+            method: (method || "GET").toUpperCase(),
+            page: page || 1,
+            totalPage: totalPage,
+            total: found.total || 0,
+            ps: found.ps || 0
+        };
+    }
+
+    function ingestData(rawURL, data, method) {
         const p = platform();
         if (!p || data == null || typeof data !== "object") return;
         if (!followRequest(rawURL)) return;
         store.responses++;
+        recordMeta(p, rawURL, data, method);
         scan(p, data, 0, { n: 4000 });
     }
 
-    function ingest(rawURL, text) {
+    function ingest(rawURL, text, method) {
         const p = platform();
         if (!p || typeof text !== "string" || text.length > (4 << 20)) return;
         if (!followRequest(rawURL)) return;
@@ -123,8 +187,11 @@
         let data;
         try { data = JSON.parse(text); } catch (e) { return; }
         store.responses++;
+        recordMeta(p, rawURL, data, method);
         scan(p, data, 0, { n: 4000 });
     }
+    store.ingest = ingest;
+    store.ingestData = ingestData;
 
     if (typeof globalThis.fetch === "function") {
         const origFetch = globalThis.fetch;
@@ -133,12 +200,13 @@
             try {
                 const raw = typeof input === "string" ? input :
                     input && typeof input.url === "string" ? input.url : "";
+                const method = input && typeof input === "object" && input.method ? String(input.method) : "GET";
                 if (platform() && followRequest(raw) && res && typeof res.then === "function") {
                     return res.then(function (r) {
                         try {
                             const copy = r && typeof r.clone === "function" ? r.clone() : r;
                             if (copy && typeof copy.text === "function") {
-                                copy.text().then(function (t) { ingest(raw, t); }, function () {});
+                                copy.text().then(function (t) { ingest(raw, t, method); }, function () {});
                             }
                         } catch (e) {}
                         return r;
@@ -154,6 +222,7 @@
         const origOpen = proto.open, origSend = proto.send;
         proto.open = function (method, url) {
             this.__mygoFollowURL = String(url == null ? "" : url);
+            this.__mygoFollowMethod = String(method == null ? "GET" : method).toUpperCase();
             return origOpen.apply(this, arguments);
         };
         proto.send = function () {
@@ -164,11 +233,11 @@
                         const url = xhr.responseURL || xhr.__mygoFollowURL;
                         const type = xhr.responseType || "";
                         if (type === "json") {
-                            if (xhr.response != null) ingestData(url, xhr.response);
+                            if (xhr.response != null) ingestData(url, xhr.response, xhr.__mygoFollowMethod);
                             return;
                         }
                         if (type && type !== "text") return;
-                        ingest(url, xhr.responseText);
+                        ingest(url, xhr.responseText, xhr.__mygoFollowMethod);
                     } catch (e) {}
                 });
             } catch (e) {}

@@ -88,6 +88,37 @@ type followRead struct {
 	Skipped  int
 }
 
+type followPageRow struct {
+	ID, Anchor string
+}
+
+// followReadRows 把页面脚本返回的原始行清洗成可导入房间，同时保留诊断计数；允许空结果。
+func followReadRows(p platforms.Platform, rows []followPageRow, captured, cards, skipped int) followRead {
+	if skipped < 0 {
+		skipped = 0
+	}
+	if captured < 0 {
+		captured = 0
+	}
+	if cards < 0 {
+		cards = 0
+	}
+	totalSkipped := skipped
+	var rooms []platforms.Room
+	for _, r := range rows {
+		if validFollowID(p, r.ID) && len(r.Anchor) <= 320 {
+			rooms = append(rooms, importRoom(p, r.ID, r.Anchor))
+		} else {
+			totalSkipped++
+		}
+	}
+	out := followRead{Captured: min(captured, maxImportRooms), Cards: min(cards, maxImportRooms), Skipped: totalSkipped}
+	if len(rooms) > 0 {
+		out.Rooms = mergeSearchRooms(nil, rooms)
+	}
+	return out
+}
+
 func followPageResult(p platforms.Platform, value any) (followRead, error) {
 	raw, _ := value.(string)
 	if raw == "" {
@@ -95,7 +126,7 @@ func followPageResult(p platforms.Platform, value any) (followRead, error) {
 	}
 	var page struct {
 		Platform platforms.Platform
-		Rows     []struct{ ID, Anchor string }
+		Rows     []followPageRow
 		Captured int
 		Cards    int
 		Skipped  int
@@ -112,26 +143,16 @@ func followPageResult(p platforms.Platform, value any) (followRead, error) {
 	if page.Skipped < 0 {
 		page.Skipped = 0
 	}
-	skipped := page.Skipped
-	var rooms []platforms.Room
-	for _, r := range page.Rows {
-		if validFollowID(p, r.ID) && len(r.Anchor) <= 320 {
-			rooms = append(rooms, importRoom(p, r.ID, r.Anchor))
-		} else {
-			skipped++
-		}
-	}
-	out := followRead{Captured: min(page.Captured, maxImportRooms), Cards: min(page.Cards, maxImportRooms), Skipped: skipped}
-	if len(rooms) == 0 {
-		if skipped > 0 {
+	out := followReadRows(p, page.Rows, page.Captured, page.Cards, page.Skipped)
+	if len(out.Rooms) == 0 {
+		if out.Skipped > 0 {
 			return out, errors.New("当前页面没有可导入的直播间，已跳过无法识别的条目")
 		}
-		if page.Captured == 0 && page.Cards == 0 {
+		if out.Captured == 0 && out.Cards == 0 {
 			return out, errors.New("未识别到关注页内容，请确认已登录并等待页面加载完成")
 		}
 		return out, errors.New("未找到直播间，请确认已登录并等待关注列表加载")
 	}
-	out.Rooms = mergeSearchRooms(nil, rooms)
 	return out, nil
 }
 

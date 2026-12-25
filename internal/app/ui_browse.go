@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 )
@@ -22,12 +23,13 @@ func (a *app) contentNavWidth() float32 {
 	return a.navWidth
 }
 
-func (a *app) browseLeftInset(c *ui.Context) float32 {
+func (a *app) browseLeftInset() float32 {
 	// 以开关右缘推导安全线；macOS 的开关先避开系统红绿灯。
-	return max(contentInset, browseSidebarLeft(c)+30+7-a.contentNavWidth())
+	return max(contentInset, browseSidebarLeft()+30+7-a.contentNavWidth())
 }
 
-func (a *app) browseView(c *ui.Context) {
+func (a *app) browseView() {
+	c := ui.Current()
 	p := colors(c.Theme())
 	rooms, title := a.catalog, a.platformLabel
 	if a.page == "home" {
@@ -41,6 +43,9 @@ func (a *app) browseView(c *ui.Context) {
 				a.favoriteGroup = ""
 			}
 			rooms = a.favoriteRooms()
+			if a.favoritesLiveOnly {
+				rooms = slices.DeleteFunc(rooms, func(r platforms.Room) bool { return !a.libraryRooms[roomKey(r)].Live })
+			}
 		}
 		if a.page == "history" {
 			title = "最近观看"
@@ -69,89 +74,104 @@ func (a *app) browseView(c *ui.Context) {
 	} else if a.catalogQuery != "" {
 		title = "“" + a.catalogQuery + "”"
 	}
-	ui.Column(c).Fill().Children(func() {
-		left := a.browseLeftInset(c)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		left := a.browseLeftInset()
 		// 浏览页与播放页共用标题栏中线，侧栏开关和系统按钮不再错层。
-		ui.Row(c).Height(watchHeaderHeight).Padding(0, titlebarRight(c, contentInset), 0, left).Gap(12).AlignItems(ui.Center).DragWindow().Children(func() {
+		ui.Row().Style(s.Height(watchHeaderHeight), s.Padding(0, titlebarRight(contentInset), 0, left), s.Gap(12), s.Align(s.Center)).DragWindow().Children(func() {
 			if a.catalogQuery != "" {
-				backButton(c, "end-search", "返回", "返回浏览", a.leaveSearch)
+				backButton("end-search", "返回", "返回浏览", a.leaveSearch)
 			}
-			ui.Text(c, title).FontSize(23).FontWeight(650).TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(title).Style(s.FontSize(23), s.FontWeight(650), s.TextColor(p.text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			if local && len(rooms) > 0 {
-				ui.Textf(c, "%d 个直播间", len(rooms)).FontSize(12).TextColor(p.muted)
+				ui.Textf("%d 个直播间", len(rooms)).Style(s.FontSize(12), s.TextColor(p.muted))
 			}
 			if a.page == "favorites" {
-				refreshButton(c, "refresh-favorites", "刷新开播状态", a.libraryRefreshing, a.libraryRefreshing || len(rooms) == 0, func() { a.refreshFavorites(true) })
+				filterButton("只看直播", a.favoritesLiveOnly).OnClick(func() { a.favoritesLiveOnly = !a.favoritesLiveOnly; a.grid = roomListState{}; redraw() })
+				a.followImportMenu()
+				refreshButton("refresh-favorites", "刷新开播状态", a.libraryRefreshing && !a.notificationRefresh, a.libraryRefreshing && !a.notificationRefresh || a.library == nil || len(a.library.Favorites) == 0, func() { a.refreshFavorites(true) })
 			}
 			if !local {
 				if a.catalogQuery != "" {
-					if ui.Select(c, &a.platformLabel, a.sourceLabels()).Width(100).Height(28).FontSize(12).Label("搜索平台").Changed() {
+					selectValue(&a.platformLabel, a.sourceLabels()).Style(s.Width(100), s.Height(28), s.FontSize(12)).Label("搜索平台").OnChange(func() {
+						defer redraw()
 						a.catalog = nil
-						a.grid = ui.ListState{}
+						a.grid = roomListState{}
 						a.loadCatalog(1)
-					}
+					})
 				}
-				refreshButton(c, "refresh", "刷新", a.catalogLoading, a.catalogLoading, func() { a.loadCatalog(1) })
+				refreshButton("refresh", "刷新", a.catalogLoading, a.catalogLoading, func() { a.loadCatalog(1) })
 			}
 		})
 		if !local && a.page == string(platforms.FLive) {
-			a.raceCatalog(c, rooms)
+			a.raceCatalog(rooms)
 			return
 		}
 		if local {
-			ui.Row(c).Height(30).Margin(0, contentInset, 20, a.browseLeftInset(c)-filterTabPad).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Height(30), s.Margin(0, contentInset, 20, a.browseLeftInset()-filterTabPad), s.Gap(5), s.Align(s.Center)).Children(func() {
 				for _, source := range append([]platforms.Platform{""}, a.sourcePlatforms()...) {
 					id, label := string(source), "全部"
 					if source != "" {
 						label = source.Name()
 					}
-					if filterButton(c.Key(id), label, a.libraryPlatform == id).Clicked() {
+					filterButton(label, a.libraryPlatform == id).OnClick(func() {
+						defer redraw()
 						a.libraryPlatform = id
-						a.grid = ui.ListState{}
-					}
+						a.grid = roomListState{}
+					})
 				}
 				if a.page == "favorites" && a.library != nil && len(a.library.FavoriteGroups()) > 0 {
-					ui.Box(c).Grow(1)
+					ui.Box().Style(s.Grow(1))
 					group := a.favoriteGroup
 					if group == "" {
 						group = "全部分组"
 					}
-					ui.Button(c, group).Width(126).Height(28).FontSize(11.5).Label("关注分组").Menu(func(m *ui.Menu) {
-						if m.Item("全部分组").Checked(a.favoriteGroup == "").Chosen() {
+					ui.Button(group).Style(s.Width(126), s.Height(28), s.FontSize(11.5)).Label("关注分组").Menu(func(m *ui.Menu) {
+						m.Item("全部分组").Checked(a.favoriteGroup == "").OnClick(func() {
+							defer redraw()
 							a.favoriteGroup = ""
-							a.grid = ui.ListState{}
-						}
+							a.grid = roomListState{}
+						})
 						m.Separator()
 						for _, name := range a.library.FavoriteGroups() {
-							if m.Item(name).Checked(a.favoriteGroup == name).Chosen() {
+							m.Item(name).Checked(a.favoriteGroup == name).OnClick(func() {
+								defer redraw()
 								a.favoriteGroup = name
-								a.grid = ui.ListState{}
-							}
+								a.grid = roomListState{}
+							})
 						}
 					})
 				}
 			})
 		} else if a.catalogQuery == "" && a.page != "home" {
-			a.categoryBar(c)
+			a.categoryBar()
 		}
 		if !local && a.catalogQuery == "" && a.category.ID == "" {
-			a.discoveryView(c, rooms)
+			a.discoveryView(rooms)
 			return
 		}
 		if !local && a.catalogLoading && len(rooms) == 0 {
-			a.roomGrid(c, nil, true, false)
+			a.roomGrid(nil, true, false)
 			return
 		}
 		if !local && a.catalogError != "" && len(rooms) == 0 {
-			emptyState(c, iconTV, "暂时无法加载直播", a.catalogError, func() { a.loadCatalog(1) })
+			emptyState(iconTV, "暂时无法加载直播", a.catalogError, func() { a.loadCatalog(1) })
 			return
 		}
 		if len(rooms) == 0 {
 			if !local && a.catalogQuery == "" && a.category.ID != "" {
-				emptyStateAction(c, iconTV, "这个分区暂时没有直播", "", "查看全部直播", func() { a.selectCategory(platforms.Category{}) })
+				emptyStateAction(iconTV, "这个分区暂时没有直播", "", "查看全部直播", func() { a.selectCategory(platforms.Category{}) })
 				return
 			}
 			heading, detail, icon := "没有找到直播间", "换一个主播名，或直接输入房间号。", iconSearch
+			if a.page == "favorites" && a.favoritesLiveOnly && a.library != nil && len(a.library.Favorites) > 0 {
+				emptyStateAction(iconHeart, "当前没有确认开播的直播间", "可以刷新开播状态，或查看全部关注。", "查看全部关注", func() {
+					a.favoritesLiveOnly = false
+					a.libraryPlatform = ""
+					a.favoriteGroup = ""
+					a.grid = roomListState{}
+				})
+				return
+			}
 			if a.page == "favorites" {
 				heading, detail, icon = "还没有关注直播间", "点亮直播间的爱心，即可在这里找到它。", iconHeart
 			} else if a.page == "history" {
@@ -161,107 +181,107 @@ func (a *app) browseView(c *ui.Context) {
 				heading, detail = "这个平台暂时没有直播间", "切换到全部，查看其他平台的直播间。"
 			}
 			if a.page == "favorites" && a.favoriteGroup != "" {
-				emptyStateAction(c, iconHeart, "没有匹配的关注直播间", "换一个来源或分组试试。", "查看全部关注", func() { a.libraryPlatform = ""; a.favoriteGroup = ""; a.grid = ui.ListState{} })
+				emptyStateAction(iconHeart, "没有匹配的关注直播间", "换一个来源或分组试试。", "查看全部关注", func() { a.libraryPlatform = ""; a.favoriteGroup = ""; a.grid = roomListState{} })
 				return
 			}
 			if local {
-				emptyStateAction(c, icon, heading, detail, "浏览直播", func() { a.pendingPage = string(a.platform()); c.After(time.Nanosecond) })
+				emptyStateAction(icon, heading, detail, "浏览直播", func() {
+					a.pendingPage = string(a.platform())
+					schedule(c, time.Nanosecond)
+				})
 			} else {
-				emptyStateAction(c, icon, heading, detail, "快捷搜索直播", a.openQuickSearch)
+				emptyStateAction(icon, heading, detail, "快捷搜索直播", a.openQuickSearch)
 			}
 			return
 		}
 		if !local && a.catalogError != "" {
-			ui.Text(c, a.catalogError).FontSize(12).TextColor(p.danger).Margin(0, contentInset, 14, a.browseLeftInset(c))
+			ui.Text(a.catalogError).Style(s.FontSize(12), s.TextColor(p.danger), s.Margin(0, contentInset, 14, a.browseLeftInset()))
 		}
-		a.roomGrid(c, rooms, false, !local && a.catalogMore)
+		a.roomGrid(rooms, false, !local && a.catalogMore)
 	})
 }
 
 // refreshButton 用图标加文字说明操作对象，避免顶栏只浮着一个刷新图标。
-func refreshButton(c *ui.Context, key, label string, loading, disabled bool, action func()) {
+func refreshButton(key, label string, loading, disabled bool, action func()) {
+	c := ui.Current()
 	p := colors(c.Theme())
-	b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(9).Radius(7).Gap(6).AlignItems(ui.Center).Label(label).Tooltip(shortcutLabel(label + " · ⌘R")).Disabled(disabled)
-	bg := ui.Transparent
-	if b.Hovered() && !disabled {
-		bg = p.hover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 110 * time.Millisecond}))
+	b := ui.ButtonBase().Key(key).Style(s.Height(28), s.Padding(0, 9, 0, 9), s.Radius(7), s.Gap(6), s.Align(s.Center)).Label(label).Tooltip(shortcutLabel(label + " · ⌘R")).Disabled(disabled)
+	buttonFeedback(b, p)
 	ink := p.muted
-	if b.Hovered() && !disabled {
-		ink = p.text
-	}
 	b.Children(func() {
-		ui.Box(c).Size(14, 14).Center().Children(func() {
+		ui.Box().Style(s.Width(14), s.Height(14), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if loading {
-				ui.Spinner(c).Size(12, 12)
+				ui.Spinner().Style(s.Width(12), s.Height(12))
 			} else {
-				ui.Icon(c, iconRefresh).Size(14, 14).TextColor(ink)
+				ui.Icon(iconRefresh).Style(s.Width(14), s.Height(14), s.TextColor(ink))
 			}
 		})
-		ui.Text(c, "刷新").FontSize(11.5).FontWeight(500).TextColor(ink)
+		ui.Text("刷新").Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(ink))
 	})
-	if b.Clicked() && !disabled {
-		action()
-	}
+	b.OnClick(func() {
+		defer redraw()
+		if !disabled {
+			action()
+		}
+	})
 }
 
 // backButton 给搜索结果的标题栏一个明确的返回入口，不再只留一个无文字的 ×。
-func backButton(c *ui.Context, key, label, tooltip string, action func()) {
+func backButton(key, label, tooltip string, action func()) {
+	c := ui.Current()
 	p := colors(c.Theme())
-	b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(8).Radius(7).Gap(5).AlignItems(ui.Center).Label(label).Tooltip(tooltip)
-	bg := ui.Transparent
-	if b.Hovered() {
-		bg = p.hover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 110 * time.Millisecond}))
+	b := ui.ButtonBase().Key(key).Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(7), s.Gap(5), s.Align(s.Center)).Label(label).Tooltip(tooltip)
+	buttonFeedback(b, p)
 	ink := p.muted
-	if b.Hovered() {
-		ink = p.text
-	}
 	b.Children(func() {
-		ui.Icon(c, iconBack).Size(14, 14).TextColor(ink)
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(ink)
+		ui.Icon(iconBack).Style(s.Width(14), s.Height(14), s.TextColor(ink))
+		ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(ink))
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
+		defer redraw()
 		action()
-	}
+	})
 }
 
 // filterTabPad 是分区胶囊的横向内边距；分区栏整体左移同样的距离，
 // 让首个标签的文字与标题、分组标题落在同一条左边线上。
 const filterTabPad float32 = 11
 
-func filterButton(c *ui.Context, label string, selected bool, dropdown ...bool) ui.Element {
+func filterButton(label string, selected bool, dropdown ...bool) ui.Element {
+	c := ui.Current()
 	p := colors(c.Theme())
-	b := ui.ButtonBase(c).Height(28).PaddingX(filterTabPad).Radius(7).Gap(5).Label(label)
-	bg, ink := ui.Transparent, p.muted
+	b := ui.ButtonBase().Style(s.Height(28), s.Padding(0, filterTabPad, 0, filterTabPad), s.Radius(7), s.Gap(5)).Label(label)
+	bg, ink := s.Transparent, p.muted
 	if selected {
 		bg, ink = p.selected, p.text
-	} else if b.Hovered() || b.FocusVisible() {
-		bg = p.hover
+	} else {
+		buttonFeedback(b, p)
 	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 110 * time.Millisecond}))
+	b.Style(s.Background(bg))
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(ink).SingleLine().MaxWidth(160)
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true), s.MaxWidth(160))
 		if len(dropdown) > 0 && dropdown[0] {
-			ui.Icon(c, iconChevronDown).Size(10, 10).TextColor(p.muted)
+			ui.Icon(iconChevronDown).Style(s.Width(10), s.Height(10), s.TextColor(p.muted))
 		}
 	})
 	return b
 }
 
-func (a *app) categoryBar(c *ui.Context) {
+func (a *app) categoryBar() {
 	groups := a.categories[a.platform()]
-	ui.Row(c).Height(30).Margin(0, contentInset, 20, a.browseLeftInset(c)-filterTabPad).Gap(4).AlignItems(ui.Center).Children(func() {
-		if filterButton(c.Key("all"), "全部直播", a.category.ID == "").Clicked() {
+	ui.Row().Style(s.Height(30), s.Margin(0, contentInset, 20, a.browseLeftInset()-filterTabPad), s.Gap(4), s.Align(s.Center)).Children(func() {
+		filterButton("全部直播", a.category.ID == "").OnClick(func() {
+			defer redraw()
 			a.selectCategory(platforms.Category{})
-		}
+		})
 		if len(groups) == 0 {
 			if a.categoryLoading[a.platform()] {
-				ui.Spinner(c).Size(12, 12).Margin(0, 7)
-			} else if filterButton(c, "加载分区", false).Clicked() {
-				a.loadCategories(a.platform())
+				ui.Spinner().Style(s.Width(12), s.Height(12), s.Margin(0, 7))
+			} else {
+				filterButton("加载分区", false).OnClick(func() {
+					defer redraw()
+					a.loadCategories(a.platform())
+				})
 			}
 			return
 		}
@@ -275,18 +295,20 @@ func (a *app) categoryBar(c *ui.Context) {
 			if selected {
 				label = a.category.Name
 			}
-			b := filterButton(c.Key(group.ID), label, selected, true)
+			b := filterButton(label, selected, true)
 			b.Menu(func(m *ui.Menu) {
 				for _, sub := range group.Children[:min(12, len(group.Children))] {
-					if m.Item(sub.Name).Checked(a.category.ID == sub.ID && a.category.ParentID == sub.ParentID).Chosen() {
+					m.Item(sub.Name).Checked(a.category.ID == sub.ID && a.category.ParentID == sub.ParentID).OnClick(func() {
+						defer redraw()
 						a.selectCategory(sub)
-					}
+					})
 				}
 				if len(group.Children) > 12 {
 					m.Separator()
-					if m.Item("查看全部分区…").Chosen() {
+					m.Item("查看全部分区…").OnClick(func() {
+						defer redraw()
 						a.categoryWindow(group.ID)
-					}
+					})
 				}
 			})
 		}
@@ -295,10 +317,11 @@ func (a *app) categoryBar(c *ui.Context) {
 			if overflowSelected && a.category.Name != "" {
 				moreLabel = a.category.Name
 			}
-			b := filterButton(c.Key("more-categories"), moreLabel, overflowSelected, true).Label("更多分区")
-			if b.Clicked() {
+			b := filterButton(moreLabel, overflowSelected, true).Label("更多分区")
+			b.OnClick(func() {
+				defer redraw()
 				a.categoryWindow(a.category.ParentID)
-			}
+			})
 		}
 	})
 }
@@ -309,7 +332,7 @@ func (a *app) selectCategory(category platforms.Category) {
 	}
 	a.category = category
 	a.catalog = nil
-	a.grid = ui.ListState{}
+	a.grid = roomListState{}
 	a.loadCatalog(1)
 }
 
@@ -317,7 +340,7 @@ func (a *app) clearSearch() {
 	a.catalogQuery = ""
 	a.roomInput = ""
 	a.catalog = nil
-	a.grid = ui.ListState{}
+	a.grid = roomListState{}
 	a.loadCatalog(1)
 }
 
@@ -335,6 +358,7 @@ func (a *app) loadCategories(source platforms.Platform) {
 	go func() {
 		groups, err := a.client.Categories(a.ctx, source)
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.closing {
 				return
 			}
@@ -346,10 +370,12 @@ func (a *app) loadCategories(source platforms.Platform) {
 	}()
 }
 
-func (a *app) roomGrid(c *ui.Context, rooms []platforms.Room, skeleton, more bool) {
+func (a *app) roomGrid(rooms []platforms.Room, skeleton, more bool) {
+	a.grid.Key = nil
+	c := ui.Current()
 	p := colors(c.Theme())
-	w, _ := c.Size()
-	available := w - a.contentNavWidth() - a.browseLeftInset(c) - contentInset - 1
+	w, _ := viewSize(c)
+	available := w - a.contentNavWidth() - a.browseLeftInset() - contentInset - 1
 	const gap float32 = 20
 	columnWidth := w - sidebarWidth - 2*contentInset - 1
 	columns := max(1, int((columnWidth+gap)/(236+gap)))
@@ -363,103 +389,105 @@ func (a *app) roomGrid(c *ui.Context, rooms []platforms.Room, skeleton, more boo
 	if more {
 		total++
 	}
-	ui.List(c.Key("room-grid"), &a.grid, total, func(row int) {
+	roomList(&a.grid, total, func(row int) {
 		if row == rows {
-			ui.Row(c).Height(62).Center().Children(func() {
+			ui.Row().Style(s.Height(62), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				label := "加载更多"
 				if a.catalogLoading {
 					label = "正在加载"
-					ui.Spinner(c).Size(12, 12).Margin(0, 8)
+					ui.Spinner().Style(s.Width(12), s.Height(12), s.Margin(0, 8))
 				}
-				if ui.Button(c, label).Height(29).FontSize(12).Disabled(a.catalogLoading).Clicked() {
+				ui.Button(label).Style(s.Height(29), s.FontSize(12)).Disabled(a.catalogLoading).OnClick(func() {
+					defer redraw()
 					a.loadCatalog(a.catalogPage + 1)
-				}
+				})
 			})
 			return
 		}
-		ui.Row(c).Gap(gap).Padding(0, 0, 25, 0).AlignItems(ui.Stretch).Children(func() {
+		ui.Row().Style(s.Gap(gap), s.Padding(0, 0, 25, 0), s.Align(s.Stretch)).Children(func() {
 			for column := range columns {
 				i := row*columns + column
-				ui.Column(c.Key(column)).Grow(1).Basis(0).MinWidth(0).Children(func() {
+				ui.Column().Key(column).Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 					if i >= count {
 						return
 					}
 					if skeleton {
-						ui.Column(c).Gap(11).Children(func() {
-							ui.Box(c).Height(coverHeight).Radius(9).Background(p.soft)
-							ui.Box(c).Height(12).WidthPercent(86).Radius(4).Background(p.soft)
-							ui.Box(c).Height(10).WidthPercent(48).Radius(4).Background(p.soft)
-							ui.Box(c).Height(10)
+						ui.Column().Style(s.Gap(11)).Children(func() {
+							ui.Box().Style(s.Height(coverHeight), s.Radius(9), s.Background(p.soft))
+							ui.Box().Style(s.Height(12), s.Width(s.Percent(86)), s.Radius(4), s.Background(p.soft))
+							ui.Box().Style(s.Height(10), s.Width(s.Percent(48)), s.Radius(4), s.Background(p.soft))
+							ui.Box().Style(s.Height(10))
 						})
 					} else {
-						a.roomCard(c, rooms[i], coverHeight, false)
+						a.roomCard(rooms[i], coverHeight, false)
 					}
 				})
 			}
 		})
-	}).Grow(1).Padding(0, contentInset, 20, a.browseLeftInset(c))
+	}).Key("room-grid").
+		Style(s.Grow(1), s.Padding(0, contentInset, 20, a.browseLeftInset()))
 }
 
-func (a *app) roomCard(c *ui.Context, r platforms.Room, coverHeight float32, recommended bool) {
+func (a *app) roomCard(r platforms.Room, coverHeight float32, recommended bool) {
+	c := ui.Current()
 	p := colors(c.Theme())
-	// 关注页区分开播状态：未开播的封面转灰并淡化，标题降一级，正在直播的保持原色。
-	offline := false
-	if a.page == "favorites" {
-		if fresh, ok := a.libraryRooms[roomKey(r)]; ok && !fresh.Live {
-			offline = true
-		}
-	}
+	fresh, known := a.libraryRooms[roomKey(r)]
+	offline := a.page == "favorites" && known && !fresh.Live
 	titleInk := p.text
 	if offline {
 		titleInk = p.muted
 	}
-	ui.Column(c.Key(string(r.Platform) + ":" + r.ID)).Gap(4).Children(func() {
-		menu := func(m *ui.Menu) { a.roomMenu(c, m, r, recommended) }
-		b := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).WidthPercent(100).MinWidth(0).Gap(7).Radius(9).Label("播放 " + r.Anchor + " " + r.Title).Disabled(a.player == nil)
+	ui.Column().Key(string(r.Platform) + ":" + r.ID).Style(s.Gap(4)).Children(func() {
+		menu := func(m *ui.Menu) { a.roomMenu(m, r, recommended) }
+		b := ui.ButtonBase().Key("open").Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(s.Percent(100)), s.MinWidth(0), s.Gap(7), s.Radius(9)).Label("播放 " + r.Anchor + " " + r.Title).Disabled(a.player == nil)
 		b.Children(func() {
-			ui.Box(c).Height(coverHeight).Radius(9).Background(p.soft).Children(func() {
-				a.coverImageMuted(c, r.Cover, offline, 9)
-				coverPlayCue(c, b)
+			ui.Box().Style(s.Height(coverHeight), s.Radius(9), s.Background(p.soft)).Children(func() {
+				a.coverImageMuted(r.Cover, offline, 9)
+				coverPlayCue(b)
 				if a.page == "favorites" {
-					if fresh, ok := a.libraryRooms[roomKey(r)]; ok && fresh.Live {
-						ui.Row(c.Key("state")).Absolute().Top(8).Right(8).Padding(4, 7).Gap(4).Radius(5).AlignItems(ui.Center).Background(liveBadge).Children(func() {
-							ui.Box(c).Size(5, 5).Radius(2.5).Background(ui.RGBA(255, 255, 255, .95))
-							ui.Text(c, "直播中").FontSize(10).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+					if known && fresh.Live {
+						ui.Row().Key("state").Style(s.Position(s.Absolute), s.Top(8), s.Right(8), s.Padding(4, 7), s.Gap(4), s.Radius(5), s.Align(s.Center), s.Background(liveBadge)).Children(func() {
+							ui.Box().Style(s.Width(5), s.Height(5), s.Radius(2.5), s.Background(s.RGBA(255, 255, 255, .95)))
+							ui.Text("直播中").Style(s.FontSize(10), s.FontWeight(600), s.TextColor(s.Hex("#ffffff")))
 						})
 					} else {
 						state := "待刷新"
 						if offline {
 							state = "未开播"
+						} else if a.failedFavorites[roomKey(r)] {
+							state = "刷新失败"
 						}
-						ui.Text(c, state).FontSize(10).TextColor(p.muted).Padding(4, 7).Background(p.bg).Radius(5).Absolute().Top(8).Right(8)
+						ui.Text(state).Style(s.FontSize(10), s.TextColor(p.muted), s.Padding(4, 7), s.Background(p.bg), s.Radius(5), s.Position(s.Absolute), s.Top(8), s.Right(8))
 					}
 				}
 				if r.Heat > 0 {
-					ui.Row(c).Absolute().Bottom(8).Right(8).Padding(3, 6).Radius(5).Gap(4).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.42)).Tooltip("平台热度").Children(func() {
-						ui.Icon(c, iconSignal).Size(11, 11).TextColor(ui.Hex("#ffffff"))
-						ui.Text(c, heatLabel(r.Heat)).FontSize(10).TextColor(ui.Hex("#ffffff"))
+					ui.Row().Style(s.Position(s.Absolute), s.Bottom(8), s.Right(8), s.Padding(3, 6), s.Radius(5), s.Gap(4), s.Align(s.Center), s.Background(s.RGBA(0, 0, 0, 0.42))).Tooltip("平台热度").Children(func() {
+						ui.Icon(iconSignal).Style(s.Width(11), s.Height(11), s.TextColor(s.Hex("#ffffff")))
+						ui.Text(heatLabel(r.Heat)).Style(s.FontSize(10), s.TextColor(s.Hex("#ffffff")))
 					})
 				}
-				sourceBadge(c, r.Platform, false)
+				sourceBadge(r.Platform, false)
 			})
-			ui.Text(c, r.Title).FontSize(13).FontWeight(500).LineHeight(1.32).MaxLines(2).WidthPercent(100).MinWidth(0).TextColor(titleInk)
+			ui.Text(r.Title).Style(s.FontSize(13), s.FontWeight(500), s.LineHeight(1.32), s.MaxLines(2), s.Width(s.Percent(100)), s.MinWidth(0), s.TextColor(titleInk))
 		})
-		if b.Clicked() {
+		b.OnClick(func() {
+			defer redraw()
 			a.playRoom(r)
-		}
+		})
 		b.ContextMenu(menu)
-		ui.Row(c).Height(22).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.displayRoomName(r)).FontSize(11.5).TextColor(p.muted).SingleLine().Grow(1).MinWidth(0)
+		ui.Row().Style(s.Height(22), s.Gap(5), s.Align(s.Center)).Children(func() {
+			ui.Text(a.displayRoomName(r)).Style(s.FontSize(11.5), s.TextColor(p.muted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			if a.library != nil {
 				icon, label := iconHeart, "关注 "+a.displayRoomName(r)
 				if a.library.Has(r) {
 					icon, label = iconHeartFilled, "取消关注 "+a.displayRoomName(r)
 				}
-				if iconButton(c.Key("follow"), icon, label).Size(25, 22).Clicked() {
+				iconButton(icon, label).Style(s.Width(25), s.Height(22)).OnClick(func() {
+					defer redraw()
 					a.toggleFavorite(r)
-				}
+				})
 				if recommended && a.homeRecommendationFilterEnabled() {
-					iconButton(c.Key("recommendation-actions"), iconMore, "推荐操作 · "+a.displayRoomName(r)).Size(25, 22).Menu(menu)
+					iconButton(iconMore, "推荐操作 · "+a.displayRoomName(r)).Style(s.Width(25), s.Height(22)).Menu(menu)
 				}
 			}
 		})
@@ -492,59 +520,71 @@ func roomURL(r platforms.Room) string {
 	return "https://live.bilibili.com/" + r.ID
 }
 
-func (a *app) roomMenu(c *ui.Context, m *ui.Menu, r platforms.Room, recommended bool) {
-	if m.Item("播放直播间").Disabled(a.player == nil).Chosen() {
+func (a *app) roomMenu(m *ui.Menu, r platforms.Room, recommended bool) {
+	c := ui.Current()
+	m.Item("播放直播间").Disabled(a.player == nil).OnClick(func() {
+		defer redraw()
 		a.playRoom(r)
-	}
-	if m.Item("新窗口观看").Disabled(a.player == nil || a.extraWindowLimitReached()).Chosen() {
+	})
+	m.Item("新窗口观看").Disabled(a.player == nil || a.extraWindowLimitReached()).OnClick(func() {
+		defer redraw()
 		a.openExtraRoom(r)
-	}
-	if m.Item("加入监控室").Disabled(a.library == nil).Chosen() {
+	})
+	m.Item("加入监控室").Disabled(a.library == nil).OnClick(func() {
+		defer redraw()
 		a.rootApp().addMonitorRoom(r)
-	}
+	})
 	if root := a.rootApp(); (a.parent == nil || a.embedded) && root.canAddSideRoom(r) {
-		if m.Item("在副画面播放").Chosen() {
-			root.openSideRoom(c, r)
-		}
+		m.Item("在副画面播放").OnClick(func() {
+			defer redraw()
+			root.openSideRoom(r)
+		})
 	}
 	if a.library != nil {
 		label := "关注直播间"
 		if a.library.Has(r) {
 			label = "取消关注"
 		}
-		if m.Item(label).Chosen() {
+		m.Item(label).OnClick(func() {
+			defer redraw()
 			a.toggleFavorite(r)
-		}
+		})
 		if a.library.Has(r) {
-			if m.Item("置顶关注").Checked(a.library.Details(r).Pinned).Chosen() {
+			m.Item("置顶关注").Checked(a.library.Details(r).Pinned).OnClick(func() {
+				defer redraw()
 				details := a.library.Details(r)
 				details.Pinned = !details.Pinned
 				if err := a.saveFavoriteDetails(r, details); err != nil {
 					a.toast = "关注设置未能保存"
 				}
-			}
-			if m.Item("编辑关注").Chosen() {
+			})
+			m.Item("编辑关注").OnClick(func() {
+				defer redraw()
 				a.editFavorite(r)
-			}
+			})
 		}
 	}
 	if !a.coverRetry[r.Cover].IsZero() {
-		if m.Item("重新加载封面").Chosen() {
+		m.Item("重新加载封面").OnClick(func() {
+			defer redraw()
 			delete(a.coverRetry, r.Cover)
-		}
+		})
 	}
 	m.Separator()
-	if m.Item("复制直播间链接").Chosen() {
+	m.Item("复制直播间链接").OnClick(func() {
+		defer redraw()
 		mygo.Clipboard.WriteText(roomURL(r))
 		a.toast = "已复制直播间链接"
-	}
-	if m.Item("在官网打开").Chosen() {
+	})
+	m.Item("在官网打开").OnClick(func() {
+		defer redraw()
 		c.OpenURL(roomURL(r))
-	}
+	})
 	if recommended && a.homeRecommendationFilterEnabled() {
 		m.Separator()
-		if m.Item("少推荐这个主播").Chosen() {
-			a.hideRecommendation(c, r)
-		}
+		m.Item("少推荐这个主播").OnClick(func() {
+			defer redraw()
+			a.hideRecommendation(r)
+		})
 	}
 }

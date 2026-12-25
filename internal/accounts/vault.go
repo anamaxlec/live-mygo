@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,19 @@ func Filter(p platforms.Platform, cookies []Cookie) []Cookie {
 }
 
 func HasLogin(p platforms.Platform, cookies []Cookie) bool {
+	if p == platforms.Huya {
+		uid, token := false, false
+		for _, c := range Filter(p, cookies) {
+			switch c.Name {
+			case "udb_uid":
+				id, err := strconv.ParseUint(c.Value, 10, 64)
+				uid = uid || err == nil && id > 0
+			case "udb_biztoken":
+				token = token || strings.TrimSpace(c.Value) != ""
+			}
+		}
+		return uid && token
+	}
 	wanted := "SESSDATA"
 	if p == platforms.Douyu {
 		wanted = "acf_auth"
@@ -174,7 +188,12 @@ func (v *Vault) Load(p platforms.Platform) ([]Cookie, error) {
 	if err = json.Unmarshal(plain, &saved); err != nil {
 		return nil, errors.New("本地账号文件格式错误")
 	}
-	return Filter(p, saved.Cookies), nil
+	// nil 表示没有保存记录，空切片表示保存过但 Cookie 均已失效。
+	filtered := Filter(p, saved.Cookies)
+	if filtered == nil {
+		filtered = []Cookie{}
+	}
+	return filtered, nil
 }
 
 func (v *Vault) Remove(p platforms.Platform) error {

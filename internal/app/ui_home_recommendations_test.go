@@ -30,6 +30,7 @@ func TestHideHomeRecommendationCanBeUndoneWithoutReload(t *testing.T) {
 	}
 	room.Title = "新一场赛事"
 	a.catalog = []platforms.Room{room}
+	a.refreshUI()
 	tester.Frame()
 	if _, found := tester.Find("精选直播 测试主播 新一场赛事"); found {
 		t.Fatal("更新推荐后隐藏的房间重新出现")
@@ -41,6 +42,7 @@ func TestHideHomeRecommendationCanBeUndoneWithoutReload(t *testing.T) {
 	a.page = "home"
 	settings := ui.NewTester(a.generalSettings, 590, 600)
 	clickPreferenceSwitch(t, settings, "首页推荐筛选")
+	a.refreshUI()
 	tester.Frame()
 	if _, found := tester.Find("精选直播 测试主播 新一场赛事"); !found {
 		t.Fatal("关闭首页推荐筛选后没有显示原推荐")
@@ -50,11 +52,13 @@ func TestHideHomeRecommendationCanBeUndoneWithoutReload(t *testing.T) {
 	}
 	clickPreferenceSwitch(t, settings, "首页推荐筛选")
 	a.library.Favorites = []platforms.Room{room}
+	a.refreshUI()
 	tester.Frame()
 	if _, found := tester.Find("播放 测试主播 新一场赛事"); !found {
 		t.Fatal("首页筛选影响了正在直播的关注")
 	}
 	a.library.Favorites = nil
+	a.refreshUI()
 	tester.Frame()
 	if err := tester.Click("撤销"); err != nil {
 		t.Fatal(err)
@@ -63,6 +67,7 @@ func TestHideHomeRecommendationCanBeUndoneWithoutReload(t *testing.T) {
 		t.Fatal("撤销没有立即恢复推荐卡片")
 	}
 	a.library.Favorites = []platforms.Room{{Platform: platforms.Huya, ID: "2", Title: "另一场直播", Live: true}}
+	a.refreshUI()
 	tester.Frame()
 	if err := tester.Click("推荐操作 · 测试主播"); err != nil {
 		t.Fatal(err)

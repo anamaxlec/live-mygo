@@ -121,6 +121,7 @@ func (a *app) exportDiagnostics() {
 			err = os.WriteFile(path, append(data, '\n'), 0600)
 		}
 		a.win.Update(func() {
+			defer a.refreshUI()
 			a.diagnosticsExporting = false
 			if a.closing {
 				return
@@ -132,6 +133,7 @@ func (a *app) exportDiagnostics() {
 			}
 			a.settings.message = a.toast
 			if a.accountWin != nil && !a.accountWin.IsDestroyed() {
+				a.settingsPanel.refresh()
 				a.accountWin.Invalidate()
 			}
 		})

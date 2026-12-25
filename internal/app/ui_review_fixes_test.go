@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 	"image"
 	"image/png"
 	"live-mygo/internal/library"
@@ -113,7 +113,7 @@ func TestCaptionSpriteBackgroundWorkersFinish(t *testing.T) {
 	a := &app{ctx: ctx}
 	var sprites []*captionSprite
 	for range 8 {
-		sprites = append(sprites, a.captionSprite("测试 Aa", 100, 40, ui.Hex("#ffffff"), state.Preferences))
+		sprites = append(sprites, a.captionSprite("测试 Aa", 100, 40, style.Hex("#ffffff"), state.Preferences))
 	}
 	end := time.Now().Add(3 * time.Second)
 	for _, s := range sprites {

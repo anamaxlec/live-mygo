@@ -5,6 +5,7 @@ package app
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 )
@@ -16,11 +17,12 @@ type cardShatterState struct {
 	bounds        ui.Rect
 	room          platforms.Room
 	status        string
-	dot           ui.Color
+	dot           style.Color
 	paused, muted bool
 }
 
-func (a *app) shatterCardView(c *ui.Context) {
+func (a *app) shatterCardView() {
+	c := ui.Current()
 	s := a.cardShatter
 	if s.start.IsZero() {
 		return
@@ -31,10 +33,10 @@ func (a *app) shatterCardView(c *ui.Context) {
 		return
 	}
 	if !c.Now().After(s.start) {
-		c.After(time.Millisecond)
+		schedule(c, time.Millisecond)
 		return
 	}
-	c.After(remaining)
+	schedule(c, remaining)
 	p := colors(c.Theme())
 	pause, volume := iconPause, iconVolume
 	if s.paused {
@@ -43,19 +45,22 @@ func (a *app) shatterCardView(c *ui.Context) {
 	if s.muted {
 		volume = iconMuted
 	}
-	ui.Overlay(c, func() {
-		nowPlayingCardPanel(c.Key("card-fragments"), p).Absolute().Left(s.bounds.X).Top(s.bounds.Y).
-			Size(s.bounds.W, s.bounds.H).PassThrough().Role(ui.RoleNone).Cache().
+	ui.Overlay(func() {
+		nowPlayingCardPanel(p).Style(style.Position(style.Absolute), style.Left(s.bounds.X), style.Top(s.bounds.Y), style.Width(s.bounds.W), style.Height(s.bounds.H)).PassThrough(true).Role(ui.RoleNone).Cache().
 			Effect(cardShatterEffect{start: s.start}).Children(func() {
-			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Grow(1).MinWidth(0).Children(func() { a.channelCardIdentity(c, s.room) })
-				ui.Box(c).Size(24, 24).Center().Children(func() { ui.Icon(c, iconClose).Size(17, 17).TextColor(p.muted) })
+			ui.Row().Style(style.Width(style.Fill), style.Gap(4), style.Align(style.Start)).Children(func() {
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { a.channelCardIdentity(s.room) })
+				ui.Box().Style(style.Width(24), style.Height(24), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Icon(iconClose).Style(style.Width(17), style.Height(17), style.TextColor(p.muted))
+				})
 			})
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(4, 4).Radius(2).Background(s.dot)
-				ui.Text(c, s.status).FontSize(10).TextColor(p.muted).Grow(1)
+			ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+				ui.Box().Style(style.Width(4), style.Height(4), style.Radius(2), style.Background(s.dot))
+				ui.Text(s.status).Style(style.FontSize(10), style.TextColor(p.muted), style.Grow(1))
 				for _, glyph := range []*ui.SVG{pause, volume, iconRefresh} {
-					ui.Box(c).Size(26, 26).Center().Children(func() { ui.Icon(c, glyph).Size(17, 17).TextColor(p.muted) })
+					ui.Box().Style(style.Width(26), style.Height(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						ui.Icon(glyph).Style(style.Width(17), style.Height(17), style.TextColor(p.muted))
+					})
 				}
 			})
 		})
@@ -94,8 +99,8 @@ func (fx cardShatterEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.
 			dy := 58*drift*drift - float32(2+row%3)*11*drift*(1-drift)
 			src := ui.Rect{X: inset.X + x*scale, Y: inset.Y + y*scale, W: w * scale, H: h * scale}
 			dst := ui.Rect{X: box.X + x + dx, Y: box.Y + y + dy, W: w * (1 - .35*drift), H: h * (1 - .35*drift)}
-			tint := ui.RGBA(255, 255, 255, 1-ui.EaseInOut(motionPart(drift, .35, 1)))
-			p.Transform(ui.Rotation(angle), dst.X+dst.W/2, dst.Y+dst.H/2, func() {
+			tint := style.RGBA(255, 255, 255, 1-ui.EaseInOut(motionPart(drift, .35, 1)))
+			p.Transform(ui.Rotation(angle).Around(dst.X+dst.W/2, dst.Y+dst.H/2), func() {
 				p.ImageRegion(content, src, dst, ui.ImageOptions{Tint: tint})
 			})
 		}

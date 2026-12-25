@@ -110,21 +110,21 @@ func TestReturningToBrowseKeepsLayoutStillWhileContentAppears(t *testing.T) {
 		a.targetRoom = a.catalog[0]
 		a.stream = &platforms.Stream{Room: a.targetRoom}
 		a.videoBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 16, 9)))
-		tester := ui.NewTester(a.view, 1180, 780)
+		tester := clockedTester(a.view, 1180, 780)
 		tester.SetPreferences(ui.Preferences{ReduceMotion: reduced, TextScale: 1})
 		if err := tester.Click("返回列表 · Esc"); err != nil {
 			t.Fatal(err)
 		}
-		tester.Frame()
+		// Click 已提交一帧。
 		if px := tester.Image().RGBAAt(300, 200); px.R > 32 || px.G > 32 || px.B > 32 {
 			t.Fatalf("返回首帧提前露出列表底色：%v", px)
 		}
-		tester.Advance(20 * time.Millisecond)
+		tester.Advance(20*time.Millisecond - testFrame)
 		before, found := tester.Find("为你推荐")
 		if !found || a.navWidth != sidebarWidth {
 			t.Fatalf("返回时仍在挤压内容：sidebar=%v found=%v", a.navWidth, found)
 		}
-		tester.Advance(80 * time.Millisecond)
+		tester.Advance(80*time.Millisecond - testFrame)
 		after, _ := tester.Find("为你推荐")
 		if before.X != after.X || before.W != after.W || a.navWidth != sidebarWidth {
 			t.Fatal("侧栏出现时浏览内容仍在横向移动", before, after)
@@ -133,7 +133,7 @@ func TestReturningToBrowseKeepsLayoutStillWhileContentAppears(t *testing.T) {
 		if !a.returnShrink || card.W < 100 || card.H < 50 {
 			t.Fatal("未进入收拢过渡或未取得卡片边界", card)
 		}
-		tester.SetSize(1180, 840)
+		tester.Resize(1180, 840)
 		if updated := a.nowCardBounds; math.Abs(float64(updated.Y-card.Y-60)) > 1 {
 			t.Fatal("窗口高度变化后未跟随实际卡片位置", card, updated)
 		}
@@ -141,16 +141,14 @@ func TestReturningToBrowseKeepsLayoutStillWhileContentAppears(t *testing.T) {
 		if !found {
 			t.Fatal("浏览页未创建正在播放卡片")
 		}
-		tester.ClickAt(button.X+button.W/2, button.Y+button.H/2)
+		tester.ClickAt(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
 		if a.page != "home" {
 			t.Fatal("过渡层允许点击穿透卡片")
 		}
 		if !reduced {
-			tester.Advance(returnCardCatchDip - tester.Now().Sub(a.returnShrinkAt))
-			tester.Frame()
+			tester.Advance(returnCardCatchDip - tester.Now().Sub(a.returnShrinkAt) - testFrame)
 			dip, _ := tester.Find("返回正在播放的直播间")
-			tester.Advance(returnCardCatchPeak - returnCardCatchDip)
-			tester.Frame()
+			tester.Advance(returnCardCatchPeak - returnCardCatchDip - testFrame)
 			peak, _ := tester.Find("返回正在播放的直播间")
 			if dip.W >= button.W-2 || peak.W <= button.W+1 {
 				t.Fatalf("卡片交接没有轻压再回弹，原宽 %.1f，压缩 %.1f，回弹 %.1f", button.W, dip.W, peak.W)
@@ -387,7 +385,7 @@ func TestCompanionTitleOverlaysVideoAndHidesWithControls(t *testing.T) {
 	if _, ok := tester.Find("小窗标题栏"); ok {
 		t.Fatal("小窗初始显示标题栏")
 	}
-	tester.Move(240, 100)
+	tester.MoveTo(ui.Point{X: 240, Y: 100})
 	tester.Advance(200 * time.Millisecond)
 	bar, ok := tester.Find("小窗标题栏")
 	if !ok || bar.Y < video.Y || bar.Y+bar.H > video.Y+video.H {
@@ -411,9 +409,9 @@ func TestVolumeSliderKeepsPositiveVolumeAndUnmutes(t *testing.T) {
 	if !ok {
 		t.Fatal("无音量滑块")
 	}
-	tester.Press(r.X+r.W*.65, r.Y+r.H/2)
-	tester.Move(r.X+r.W*.8, r.Y+r.H/2)
-	tester.Release(r.X+r.W*.8, r.Y+r.H/2)
+	tester.Press(ui.Point{X: r.X + r.W*.65, Y: r.Y + r.H/2}, 0)
+	tester.MoveTo(ui.Point{X: r.X + r.W*.8, Y: r.Y + r.H/2})
+	tester.Release(ui.Point{X: r.X + r.W*.8, Y: r.Y + r.H/2})
 	tester.Frame()
 	if a.volume < 60 || a.stats.Muted {
 		t.Fatalf("拖动后静音或音量归零：%v %v", a.volume, a.stats.Muted)
@@ -428,9 +426,9 @@ func TestChatDividerDragPersistsWidthAndKeepsVideoAligned(t *testing.T) {
 	if !ok {
 		t.Fatal("缺少分隔条")
 	}
-	tester.Press(r.X+4, r.Y+100)
-	tester.Move(r.X-80, r.Y+100)
-	tester.Release(r.X-80, r.Y+100)
+	tester.Press(ui.Point{X: r.X + 4, Y: r.Y + 100}, 0)
+	tester.MoveTo(ui.Point{X: r.X - 80, Y: r.Y + 100})
+	tester.Release(ui.Point{X: r.X - 80, Y: r.Y + 100})
 	tester.Advance(time.Second)
 	if a.preferredChatWidth() < 350 {
 		t.Fatal("分隔条拖动未更新宽度", a.preferredChatWidth())
@@ -452,9 +450,9 @@ func TestChatDividerFollowsPointerAcrossFrames(t *testing.T) {
 		t.Fatal("缺少分隔条")
 	}
 	y := r.Y + 100
-	tester.Press(r.X+4, y)
-	tester.Move(r.X-40, y)
-	tester.Move(r.X-80, y)
+	tester.Press(ui.Point{X: r.X + 4, Y: y}, 0)
+	tester.MoveTo(ui.Point{X: r.X - 40, Y: y})
+	tester.MoveTo(ui.Point{X: r.X - 80, Y: y})
 	held := a.preferredChatWidth()
 	for range 8 {
 		tester.Advance(16 * time.Millisecond)
@@ -463,15 +461,15 @@ func TestChatDividerFollowsPointerAcrossFrames(t *testing.T) {
 			t.Fatal("指针停住时弹幕栏宽度仍在变化")
 		}
 	}
-	tester.Release(r.X-80, y)
+	tester.Release(ui.Point{X: r.X - 80, Y: y})
 	tester.Advance(time.Second)
 	if a.preferredChatWidth() < 350 {
 		t.Fatal("连续拖动时宽度没有跟随指针", a.preferredChatWidth())
 	}
 	r, _ = tester.Find("调整弹幕栏宽度")
-	tester.Press(r.X+4, y)
-	tester.Move(r.X+200, y)
-	tester.Release(r.X+200, y)
+	tester.Press(ui.Point{X: r.X + 4, Y: y}, 0)
+	tester.MoveTo(ui.Point{X: r.X + 200, Y: y})
+	tester.Release(ui.Point{X: r.X + 200, Y: y})
 	tester.Advance(250 * time.Millisecond)
 	chat, _ := tester.Find("弹幕列表")
 	if a.preferredChatWidth() != 192 || chat.W != 192 {
@@ -506,7 +504,7 @@ func TestSmallWindowSidebarKeepsPlaybackAndSettingsReachable(t *testing.T) {
 func TestChatFooterAndItsSettingsAreRemoved(t *testing.T) {
 	a := polishApp(t)
 	a.targetRoom = platforms.Room{Platform: platforms.Bilibili, ID: "1"}
-	tester := ui.NewTester(func(c *ui.Context) { a.chatView(c, chatPanelWidth) }, 286, 700)
+	tester := ui.NewTester(func() { a.chatView(chatPanelWidth) }, 286, 700)
 	for _, label := range []string{"自动跟随", "暂停跟随", "前往官网发送弹幕", "显示跟随状态", "显示官网互动入口"} {
 		if _, ok := tester.Find(label); ok {
 			t.Fatal("仍保留已移除的底栏", label)
@@ -519,7 +517,7 @@ func TestConnectionCardActionsShareGeometry(t *testing.T) {
 		a := polishApp(t)
 		a.targetRoom = platforms.Room{Platform: platforms.Douyin, ID: "1"}
 		a.status = "直播间未开播"
-		tester := ui.NewTester(a.connectionStatus, width, 400)
+		tester := ui.NewTester(a.connectionStatus, float32(width), 400)
 		retry, retryOK := tester.Find("重新连接")
 		back, backOK := tester.Find("返回直播列表")
 		if !retryOK || !backOK || math.Abs(float64(retry.W-back.W)) > .1 || retry.H != back.H || retry.Y != back.Y {

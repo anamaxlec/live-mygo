@@ -6,6 +6,7 @@ import (
 	"maps"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 )
@@ -41,7 +42,8 @@ func (a *app) setRecommendationHidden(key string, hidden bool) bool {
 	return a.savePreferences(next)
 }
 
-func (a *app) hideRecommendation(c *ui.Context, room platforms.Room) {
+func (a *app) hideRecommendation(room platforms.Room) {
+	c := ui.Current()
 	key := roomKey(room)
 	if !a.setRecommendationHidden(key, true) {
 		return
@@ -49,21 +51,22 @@ func (a *app) hideRecommendation(c *ui.Context, room platforms.Room) {
 	c.AddToast(ui.Toast{
 		ID: "recommendation:" + key, Title: "已减少推荐 " + a.displayRoomName(room),
 		Timeout: 7 * time.Second, Action: "撤销",
-		OnAction: func() { a.setRecommendationHidden(key, false) },
+		OnAction: func() { a.setRecommendationHidden(key, false); a.refreshUI() },
 	})
 }
 
-func (a *app) recommendationSettings(c *ui.Context) {
+func (a *app) recommendationSettings() {
 	if a.page != "home" || !a.homeRecommendationFilterEnabled() || len(a.library.Preferences.HiddenHomeRooms) == 0 {
 		return
 	}
-	iconButton(c.Key("recommendation-settings"), iconMore, "管理首页推荐").Size(27, 25).Menu(func(m *ui.Menu) {
-		if m.Item("恢复已隐藏的推荐").Chosen() {
+	iconButton(iconMore, "管理首页推荐").Style(s.Width(27), s.Height(25)).Menu(func(m *ui.Menu) {
+		m.Item("恢复已隐藏的推荐").OnClick(func() {
+			defer redraw()
 			next := a.library.Preferences
 			next.HiddenHomeRooms = nil
 			if a.savePreferences(next) {
 				a.toast = "已恢复首页推荐"
 			}
-		}
+		})
 	})
 }

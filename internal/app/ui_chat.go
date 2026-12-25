@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
 	"live-mygo/internal/platforms"
@@ -133,6 +134,7 @@ func (a *app) startChat(force bool) {
 	var dropped atomic.Uint64
 	postStatus := func(status string) {
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if !a.closing && a.chatGeneration == gen {
 				a.chatStatus = status
 				if strings.Contains(status, "失败") || strings.Contains(status, "断开") {
@@ -266,6 +268,16 @@ func (a *app) acceptChatMessages(gen int, platform platforms.Platform, batch []p
 	}
 	a.chatMessages = retainChat(a.chatMessages, accepted)
 	a.queueCaptions(accepted)
+	if len(accepted) > 0 {
+		a.refreshMessages()
+	}
+}
+func (a *app) refreshMessages() {
+	for _, sig := range []*ui.Signal[uint64]{a.chatRevision, a.captionRevision} {
+		if sig != nil {
+			sig.Set(sig.Peek() + 1)
+		}
+	}
 }
 
 // 普通消息与醒目留言分别保留 500 / 100 条，并保持抵达顺序与滚动锚点。
@@ -291,31 +303,37 @@ func retainChat(previous, batch []platforms.ChatMessage) []platforms.ChatMessage
 	return kept
 }
 
-func (a *app) chatView(c *ui.Context, width float32) {
+func (a *app) chatView(width float32) {
+	c := ui.Current()
 	p := colors(c.Theme())
 	prefs := library.Preferences{ChatConnection: true}
 	if a.library != nil {
 		prefs = a.library.Preferences
 	}
 	backdrop := p.bg
-	// 原生菜单的 Chosen 会在本轮构建中修改消息。列表闭包必须使用这一帧
-	// 的切片，不能把旧的可见下标用于清空后的数据。
-	messages := a.chatMessages
-	visible := make([]int, 0, len(messages))
-	for i, msg := range messages {
-		if a.chatOnlySC && msg.Kind != "superchat" {
-			continue
-		}
-		if a.library != nil && a.library.Preferences.Blocks(a.targetRoom.Platform, msg) {
-			continue
-		}
-		visible = append(visible, i)
+	rev := ui.NewSignal(uint64(0))
+	if !a.snap {
+		a.chatRevision = rev
+		ui.OnCleanup(func() {
+			if a.chatRevision == rev {
+				a.chatRevision = nil
+			}
+		})
 	}
-	if a.chatList.AtEnd() && a.chatList.FollowEnd {
-		a.chatSeen = a.chatNext
+	visible := func() []platforms.ChatMessage {
+		rev.Get()
+		if !a.chatOnlySC && (a.library == nil || !a.library.Preferences.FilterEnabled) {
+			return a.chatMessages
+		}
+		rows := make([]platforms.ChatMessage, 0, len(a.chatMessages))
+		for _, msg := range a.chatMessages {
+			if a.chatOnlySC && msg.Kind != "superchat" || a.library != nil && a.library.Preferences.Blocks(a.targetRoom.Platform, msg) {
+				continue
+			}
+			rows = append(rows, msg)
+		}
+		return rows
 	}
-	a.chatList.Key = func(i int) any { return messages[visible[i]].ID }
-	a.chatList.FollowAnimation = &chatFollowAnimation
 	radius := watchFrameRadius - watchFrameBorder
 	if a.win != nil && a.win.IsFullScreen() {
 		radius = 0
@@ -325,16 +343,16 @@ func (a *app) chatView(c *ui.Context, width float32) {
 	if a.targetRoom.Platform == platforms.FLive {
 		listLabel = "播放线路列表"
 	}
-	ui.Column(c.Key("docked-chat")).FillWidth().FillHeight().Shrink(0).Radius(0, radius, radius, 0).Clip().Background(backdrop).BorderWidth(0, 0, 0, .5).BorderColor(p.line).Label(listLabel).Children(func() {
-		header := ui.Row(c).Height(44).Shrink(0).Padding(0, 11, 0, 14).Gap(5).AlignItems(ui.Center)
+	ui.Column().Key("docked-chat").Style(s.Width(s.Fill), s.Height(s.Fill), s.NoShrink(true), s.Overflow(s.Clip), s.Background(backdrop), s.BorderColor(p.line), s.BorderWidth(0, 0, 0, .5), s.Radius(0, radius, radius, 0)).Label(listLabel).Children(func() {
+		header := ui.Row().Style(s.Height(44), s.NoShrink(true), s.Padding(0, 11, 0, 14), s.Gap(5), s.Align(s.Center))
 		tabPad := filterTabPad
 		if width < 224 {
-			header.PaddingX(7).Gap(3)
+			header.Style(s.Padding(0, 7), s.Gap(3))
 			tabPad = 7
 		}
 		header.Children(func() {
 			if a.targetRoom.Platform == platforms.FLive {
-				ui.Text(c, "播放线路").FontSize(12).FontWeight(600).TextColor(p.text)
+				ui.Text("播放线路").Style(s.FontSize(12), s.FontWeight(600), s.TextColor(p.text))
 				return
 			}
 			if a.targetRoom.Platform == platforms.Bilibili || a.targetRoom.Platform == platforms.Douyu {
@@ -343,122 +361,146 @@ func (a *app) chatView(c *ui.Context, width float32) {
 					if onlySC {
 						label = "醒目留言"
 					}
-					if filterButton(c.Key(onlySC), label, a.chatOnlySC == onlySC).Height(24).PaddingX(tabPad).Clicked() {
+					filterButton(label, a.chatOnlySC == onlySC).Style(s.Height(24), s.Padding(0, tabPad, 0, tabPad)).OnClick(func() {
+						defer redraw()
 						a.chatOnlySC = onlySC
-						a.chatList = ui.ListState{FollowEnd: true}
-					}
+						a.chatList = roomListState{FollowEnd: true}
+					})
 				}
 			} else {
-				ui.Text(c, "弹幕").FontSize(12).FontWeight(600).TextColor(p.text)
+				ui.Text("弹幕").Style(s.FontSize(12), s.FontWeight(600), s.TextColor(p.text))
 			}
-			ui.Box(c).Grow(1)
-			settings := iconButton(c.Key("chat-settings"), iconChatStyle, "弹幕列表设置")
-			if settings.Clicked() {
+			ui.Box().Style(s.Grow(1))
+			settings := iconButton(iconChatStyle, "弹幕列表设置")
+			settings.OnClick(func() {
+				defer redraw()
 				a.chatSettingsOpen = !a.chatSettingsOpen
-			}
-			a.chatSettingsPopover(c, settings)
-			more := iconButton(c.Key("chat-actions"), iconMore, "弹幕列表操作")
+			})
+			a.chatSettingsPopover(settings)
+			more := iconButton(iconMore, "弹幕列表操作")
 			more.Menu(func(m *ui.Menu) {
 				if a.chatDropped > 0 {
 					m.Item(fmt.Sprintf("高峰队列已省略 %d 条消息", a.chatDropped)).Disabled(true)
 					m.Separator()
 				}
-				if m.Item("自动滚动").Checked(a.chatList.FollowEnd).Chosen() {
+				m.Item("自动滚动").Checked(a.chatList.FollowEnd).OnClick(func() {
+					defer redraw()
 					a.chatList.FollowEnd = !a.chatList.FollowEnd
 					if a.chatList.FollowEnd {
 						a.chatList.ScrollToEnd()
 					}
-				}
-				if m.Item("重新连接弹幕").Chosen() {
+				})
+				m.Item("重新连接弹幕").OnClick(func() {
+					defer redraw()
 					a.startChat(true)
-				}
+				})
 				m.Separator()
-				if m.Item("复制可见消息").Disabled(len(visible) == 0).Chosen() {
+				m.Item("复制可见消息").Disabled(len(visible()) == 0).OnClick(func() {
+					defer redraw()
 					var lines []string
-					for _, i := range visible {
-						msg := messages[i]
+					for _, msg := range visible() {
 						lines = append(lines, msg.User+"："+msg.Text)
 					}
 					mygo.Clipboard.WriteText(strings.Join(lines, "\n"))
 					a.toast = "已复制弹幕"
-				}
-				if m.Item("清空当前弹幕").Disabled(len(a.chatMessages) == 0).Chosen() {
+				})
+				m.Item("清空当前弹幕").Disabled(len(a.chatMessages) == 0).OnClick(func() {
+					defer redraw()
 					a.clearChatWithMotion()
-				}
+				})
 				m.Separator()
-				if m.Item("关键词与用户屏蔽").Chosen() {
+				m.Item("关键词与用户屏蔽").OnClick(func() {
+					defer redraw()
 					a.filterWindow()
-				}
-				if m.Item("收起弹幕列表").Chosen() {
+				})
+				m.Item("收起弹幕列表").OnClick(func() {
+					defer redraw()
 					a.toggleChat()
-				}
+				})
 			})
 		})
-		ui.Box(c).Height(1).Shrink(0).Background(p.line)
-		area := ui.Box(c.Key(chatAreaID(roomKey(a.targetRoom)))).Grow(1).MinHeight(0)
+		ui.Box().Style(s.Height(1), s.NoShrink(true), s.Background(p.line))
+		area := ui.Box().Key(chatAreaID(roomKey(a.targetRoom))).Style(s.Grow(1), s.MinHeight(0))
 		target := float32(0)
 		if a.connectionPending(prefs.ChatConnection) {
 			target = 1
 		}
-		opacity := area.AnimateTo("connection-opacity", target, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut})
+		opacity := animatedValue("connection-opacity", target, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut})
 		area.Children(func() {
 			bounds := area.Bounds()
-			ui.Box(c.Key(chatContentID(a.chatClearRun))).Fill().Transition(ui.ElementTransition{
+			ui.Box().Key(chatContentID(a.chatClearRun)).Style(s.Width(s.Fill), s.Height(s.Fill)).Style(motionTransition{
 				Duration: 520 * time.Millisecond, Ease: ui.CubicBezier(.45, 0, .7, 1),
-				Exit: &ui.Motion{Scale: .035, X: bounds.W * .1, Y: bounds.H * .3, Rotate: -14, Opacity: .15},
-			}).Children(func() {
+				Exit: &motionPose{Scale: .035, X: bounds.W * .1, Y: bounds.H * .3, Rotate: -14, Opacity: .15},
+			}.attributes()).Children(func() {
 				if a.targetRoom.Platform == platforms.FLive {
-					a.raceSourceList(c)
-				} else if len(visible) > 0 {
-					bubbleMax := max(140, width-28)
-					ui.List(c, &a.chatList, len(visible), func(i int) { a.chatBubble(c, messages[visible[i]], bubbleMax) }).Fill().PaddingY(9)
+					a.raceSourceList()
 				} else {
-					a.chatEmptyView(c)
+					ui.Show(func() bool { rev.Get(); return len(a.chatMessages) > 0 && len(visible()) > 0 }, func() {
+						if a.chatList.scroll == nil {
+							a.chatList.scroll = ui.NewScrollState()
+						}
+						list := ui.List(visible, func(m platforms.ChatMessage) uint64 { return m.ID }, func(m platforms.ChatMessage, _ ui.ListRow) { a.chatBubble(m, max(140, width-28)) })
+						if a.chatList.FollowEnd {
+							list.FollowEnd().FollowAnimation(chatFollowAnimation)
+						}
+						a.chatList.list = list
+						list.TrackScroll(a.chatList.scroll).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(9, 0, 9, 0))
+					}, a.chatEmptyView)
 				}
 			})
-			a.chatEnvelope(c, area)
-			if len(visible) > 0 && (!a.chatList.AtEnd() || !a.chatList.FollowEnd) {
-				ui.Row(c.Key("chat-latest-row")).Absolute().Bottom(12).Left(0).Right(0).Justify(ui.Center).Transition(ui.ElementTransition{
-					Duration: 180 * time.Millisecond, Ease: ui.EaseOut, Colors: true,
-					Enter: &ui.Motion{Opacity: 0, Y: 10},
-					Exit:  &ui.Motion{Opacity: 0, Y: 10},
-				}).Children(func() {
-					label := "回到最新弹幕"
-					if count := a.chatNext - a.chatSeen; count > 0 {
-						label = fmt.Sprintf("%d 条新弹幕", count)
-					}
-					b := ui.ButtonBase(c.Key("chat-latest")).Height(30).PaddingX(13).Gap(6).Radius(15).Background(p.bg).Border(1, p.line).Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, .09)).AlignItems(ui.Center).Label("回到最新弹幕")
-					b.Children(func() {
-						ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(p.accent)
-						ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.text)
+			a.chatEnvelope(area)
+			ui.Dynamic(func() {
+				rev.Get()
+				if a.chatList.AtEnd() && a.chatList.FollowEnd {
+					a.chatSeen = a.chatNext
+					return
+				}
+				if len(visible()) > 0 {
+					ui.Row().Key("chat-latest-row").Style(s.Position(s.Absolute), s.Bottom(12), s.Left(0), s.Right(0), s.Justify(s.Center)).Style(motionTransition{
+						Duration: 180 * time.Millisecond, Ease: ui.EaseOut, Colors: true,
+						Enter: &motionPose{Opacity: 0, Y: 10},
+						Exit:  &motionPose{Opacity: 0, Y: 10},
+					}.attributes()).Children(func() {
+						label := "回到最新弹幕"
+						if count := a.chatNext - a.chatSeen; count > 0 {
+							label = fmt.Sprintf("%d 条新弹幕", count)
+						}
+						b := ui.ButtonBase().Key("chat-latest").Style(s.Height(30), s.Padding(0, 13, 0, 13), s.Gap(6), s.Radius(15), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.line), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: s.RGBA(0, 0, 0, .09)}), s.Align(s.Center)).Label("回到最新弹幕")
+						b.Children(func() {
+							ui.Icon(iconChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(p.accent))
+							ui.Text(label).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(p.text))
+						})
+						b.OnClick(func() {
+							defer redraw()
+							a.chatList.FollowEnd = true
+							a.chatList.ScrollToEnd()
+							a.chatSeen = a.chatNext
+						})
 					})
-					if b.Clicked() {
-						a.chatList.FollowEnd = true
-						a.chatList.ScrollToEnd()
-						a.chatSeen = a.chatNext
-					}
-				})
-			}
-			a.connectionOverlay(c, opacity)
+				}
+			})
+			a.connectionOverlay(opacity)
 		})
 	})
 }
 
-func (a *app) chatEmptyView(c *ui.Context) {
+func (a *app) chatEmptyView() {
+	c := ui.Current()
 	p := colors(c.Theme())
-	ui.Column(c).Fill().Center().Padding(25).Gap(10).Children(func() {
-		ui.Box(c).Size(42, 42).Radius(14).Background(p.hover).Center().Children(func() {
-			ui.Icon(c, iconChat).Size(21, 21).TextColor(p.faint)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(25), s.Gap(10)).Children(func() {
+		ui.Box().Style(s.Width(42), s.Height(42), s.Radius(14), s.Background(p.hover), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Icon(iconChat).Style(s.Width(21), s.Height(21), s.TextColor(p.faint))
 		})
 		title := "等一条新弹幕"
 		if a.chatOnlySC {
 			title = "还没有醒目留言"
 		}
-		ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.muted)
+		ui.Text(title).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.muted))
 	})
 }
 
-func (a *app) chatBubble(c *ui.Context, msg platforms.ChatMessage, maxWidth float32) {
+func (a *app) chatBubble(msg platforms.ChatMessage, maxWidth float32) {
+	c := ui.Current()
 	p := colors(c.Theme())
 	prefs := library.Preferences{ChatSize: 13, ChatBadges: true}
 	if a.library != nil {
@@ -476,75 +518,80 @@ func (a *app) chatBubble(c *ui.Context, msg platforms.ChatMessage, maxWidth floa
 		edge = p.accent.Alpha(.2)
 	}
 	menu := func(m *ui.Menu) {
-		if m.Item("复制消息").Chosen() {
+		m.Item("复制消息").OnClick(func() {
+			defer redraw()
 			mygo.Clipboard.WriteText(msg.User + "：" + msg.Text)
 			a.toast = "已复制消息"
-		}
-		if m.Item("复制昵称").Chosen() {
+		})
+		m.Item("复制昵称").OnClick(func() {
+			defer redraw()
 			mygo.Clipboard.WriteText(msg.User)
 			a.toast = "已复制昵称"
-		}
+		})
 		m.Separator()
-		if m.Item("在本机屏蔽该用户").Chosen() {
+		m.Item("在本机屏蔽该用户").OnClick(func() {
+			defer redraw()
 			a.blockChatUser(msg)
-		}
-		if m.Item("屏蔽关键词…").Chosen() {
+		})
+		m.Item("屏蔽关键词…").OnClick(func() {
+			defer redraw()
 			a.filterDraft = msg.Text
 			a.filterWindow()
-		}
+		})
 	}
 	fresh := !msg.Received.IsZero()
 	if fresh {
 		elapsed := c.Now().Sub(msg.Received)
 		fresh = elapsed > -time.Second && elapsed < 600*time.Millisecond
 	}
-	enter := ui.ElementTransition{
+	enter := motionTransition{
 		Duration: 180 * time.Millisecond, Ease: ui.EaseOut, Colors: true,
-		Enter: &ui.Motion{Opacity: 0, Y: 6},
+		Enter: &motionPose{Opacity: 0, Y: 6},
 	}
 	if prefs.ChatCompact && !kind {
-		box := ui.Box(c.Key(msg.ID)).FillWidth().Padding(4, 14).Label(msg.User + "：" + msg.Text).ContextMenu(menu)
+		box := ui.Box().Key(msg.ID).Style(s.Width(s.Fill), s.Padding(4, 14)).Label(msg.User + "：" + msg.Text).ContextMenu(menu)
 		box.Children(func() {
-			inner := ui.Box(c.Key("compact")).FillWidth()
+			inner := ui.Box().Key("compact").Style(s.Width(s.Fill))
 			if fresh {
-				inner.Transition(enter)
+				inner.Style(enter.attributes())
 			}
-			inner.Children(func() { a.chatBody(c, msg, font, maxWidth, true).ContextMenu(menu) })
+			inner.Children(func() { a.chatBody(msg, font, maxWidth, true).ContextMenu(menu) })
 		})
-		if box.DoubleClicked() {
+		doubleClick(box, func() {
 			mygo.Clipboard.WriteText(msg.User + "：" + msg.Text)
 			a.toast = "已复制消息"
-		}
+		})
 		return
 	}
-	ui.Row(c.Key(msg.ID)).Padding(4, 13).AlignItems(ui.Start).Children(func() {
-		box := ui.Column(c.Key("bubble")).MaxWidth(maxWidth).MinWidth(104).Padding(9, 11).Gap(5).Radius(11, 11, 11, 4).Background(bubble).Border(.5, edge).Label(msg.User + "：" + msg.Text).ContextMenu(menu)
+	ui.Row().Key(msg.ID).Style(s.Padding(4, 13), s.Align(s.Start)).Children(func() {
+		box := ui.Column().Key("bubble").Style(s.MaxWidth(maxWidth), s.MinWidth(104), s.Padding(9, 11), s.Gap(5), s.Background(bubble), s.BorderWidth(.5), s.BorderColor(edge), s.Radius(11, 11, 11, 4)).Label(msg.User + "：" + msg.Text).ContextMenu(menu)
 		if fresh {
-			box.Transition(enter)
+			box.Style(enter.attributes())
 		}
 		box.Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, msg.User).FontSize(10.5).FontWeight(600).TextColor(p.muted).SingleLine().MinWidth(0).MaxWidth(max(80, maxWidth-95)).Tooltip(msg.User)
+			ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+				ui.Text(msg.User).Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(p.muted), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(max(80, maxWidth-95))).Tooltip(msg.User)
 				if prefs.ChatBadges && msg.Medal != "" {
-					ui.Textf(c, "%s %d", msg.Medal, msg.MedalLevel).FontSize(8.5).FontWeight(500).TextColor(p.accent).Background(p.accent.Alpha(.075)).Radius(3).Padding(2, 3).SingleLine()
+					ui.Textf("%s %d", msg.Medal, msg.MedalLevel).Style(s.FontSize(8.5), s.FontWeight(500), s.TextColor(p.accent), s.Background(p.accent.Alpha(.075)), s.Radius(3), s.Padding(2, 3), s.SingleLine(true))
 				}
 				if prefs.ChatTime && !msg.Received.IsZero() {
-					ui.Text(c, msg.Received.Format("15:04")).FontSize(9).TextColor(p.faint).MarginStart(4)
+					ui.Text(msg.Received.Format("15:04")).Style(s.FontSize(9), s.TextColor(p.faint), s.MarginStart(4))
 				}
 			})
 			if kind {
-				ui.Textf(c, "醒目留言  ¥%g", msg.Price).FontSize(10).FontWeight(600).TextColor(p.accent)
+				ui.Textf("醒目留言  ¥%g", msg.Price).Style(s.FontSize(10), s.FontWeight(600), s.TextColor(p.accent))
 			}
-			a.chatBody(c, msg, font, max(120, maxWidth-22)).ContextMenu(menu)
+			a.chatBody(msg, font, max(120, maxWidth-22)).ContextMenu(menu)
 		})
-		if box.DoubleClicked() {
+		doubleClick(box, func() {
 			mygo.Clipboard.WriteText(msg.User + "：" + msg.Text)
 			a.toast = "已复制消息"
-		}
+		})
 	})
 }
 
-func (a *app) chatBody(c *ui.Context, msg platforms.ChatMessage, size, maxWidth float32, compact ...bool) ui.Element {
+func (a *app) chatBody(msg platforms.ChatMessage, size, maxWidth float32, compact ...bool) ui.Element {
+	c := ui.Current()
 	p := colors(c.Theme())
 	remaining := msg.Text
 	var spans []ui.Span
@@ -555,11 +602,11 @@ func (a *app) chatBody(c *ui.Context, msg platforms.ChatMessage, size, maxWidth 
 		if a.library != nil && a.library.Preferences.ChatTime && !msg.Received.IsZero() {
 			prefix = msg.Received.Format("15:04") + " " + prefix
 		}
-		spans = append(spans, ui.Span{Text: prefix, Size: size - 1, Weight: 600, Color: p.muted})
+		spans = append(spans, ui.Span{Text: prefix, Style: s.Of(s.FontSize(size-1), s.FontWeight(600), s.TextColor(p.muted))})
 		runes = utf8.RuneCountInString(prefix)
 		if a.library != nil && a.library.Preferences.ChatBadges && msg.Medal != "" {
 			badge := fmt.Sprintf("[%s %d] ", msg.Medal, msg.MedalLevel)
-			spans = append(spans, ui.Span{Text: badge, Size: size - 2, Color: p.accent})
+			spans = append(spans, ui.Span{Text: badge, Style: s.Of(s.FontSize(size-2), s.TextColor(p.accent))})
 			runes += utf8.RuneCountInString(badge)
 		}
 	}
@@ -591,11 +638,17 @@ func (a *app) chatBody(c *ui.Context, msg platforms.ChatMessage, size, maxWidth 
 		runes++
 		remaining = remaining[pos+len(chosen.Text):]
 	}
-	return ui.RichText(c, spans...).FontSize(size).LineHeight(1.45).MaxWidth(maxWidth).TextColor(p.text).Selectable().Tooltip(msg.Text).DrawObjects(func(p *ui.Painter, at int, r ui.Rect) {
-		if img := objects[at]; img != nil {
-			p.Image(img, r, ui.Contain)
+	return ui.RichText(func() {
+		at := 0
+		for _, span := range spans {
+			if img := objects[at]; img != nil {
+				ui.Image(img).Fit(ui.Contain).Style(s.Width(span.ObjectWidth), s.Height(span.ObjectHeight), s.BaselineShift(-3))
+			} else {
+				ui.Text(span.Text)
+			}
+			at += utf8.RuneCountInString(span.Text)
 		}
-	})
+	}).Style(s.FontSize(size), s.LineHeight(1.45), s.MaxWidth(maxWidth), s.TextColor(p.text)).Selectable().Tooltip(msg.Text)
 }
 
 func (a *app) clearChat() {
@@ -603,6 +656,6 @@ func (a *app) clearChat() {
 	a.chatMessages = nil
 	a.chatRecent = nil
 	a.chatSeen = a.chatNext
-	a.chatList = ui.ListState{FollowEnd: true}
+	a.chatList = roomListState{FollowEnd: true}
 	a.clearFlyingChat()
 }

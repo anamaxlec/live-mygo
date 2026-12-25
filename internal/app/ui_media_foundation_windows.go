@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/video"
 )
@@ -27,15 +28,18 @@ func (a *app) mediaFoundationMenu(m *ui.Menu) {
 		}
 		item.Tooltip(reason)
 	}
-	if item.Chosen() {
+	item.OnClick(func() {
+		defer redraw()
 		a.openMediaFoundationPreview(source, a.title, false)
-	}
+	})
 }
 
-func (a *app) mediaFoundationSettings(c *ui.Context) {
+func (a *app) mediaFoundationSettings() {
+	c := ui.Current()
 	p := colors(c.Theme())
-	settingsRow(c, "Media Foundation 试播", func() {
-		if settingsAction(c, "选择视频").Clicked() {
+	settingsRow("Media Foundation 试播", func() {
+		settingsAction("选择视频").OnClick(func() {
+			defer redraw()
 			parent := a.accountWin
 			go func() {
 				files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -43,6 +47,7 @@ func (a *app) mediaFoundationSettings(c *ui.Context) {
 					Filters: []mygo.FileFilter{{Name: "视频文件", Extensions: []string{"mp4", "m4v", "mov"}}},
 				})
 				a.win.Update(func() {
+					defer a.refreshUI()
 					if a.closing {
 						return
 					}
@@ -53,10 +58,10 @@ func (a *app) mediaFoundationSettings(c *ui.Context) {
 					}
 				})
 			}()
-		}
+		})
 	})
-	ui.Text(c, "用系统原生解码器试播本地 MP4、M4V 或 MOV 样片，不影响当前直播设置。").FontSize(10.5).TextColor(p.muted).MaxLines(2).Padding(0, 15, 14, 15)
-	settingsDivider(c)
+	ui.Text("用系统原生解码器试播本地 MP4、M4V 或 MOV 样片，不影响当前直播设置。").Style(s.FontSize(10.5), s.TextColor(p.muted), s.MaxLines(2), s.Padding(0, 15, 14, 15))
+	settingsDivider()
 }
 
 func (a *app) openMediaFoundationPreview(source, title string, local bool) {
@@ -97,88 +102,107 @@ func (a *app) openMediaFoundationPreview(source, title string, local bool) {
 	window = mygo.NewWindow(mygo.WindowOptions{
 		Title: title + " · Media Foundation", Width: 960, Height: 580, MinWidth: 490, MinHeight: 320,
 		BackgroundColor: "light-dark(#ffffff,#171719)",
-		Content: ui.View(func(c *ui.Context) {
-			a.applyTheme(c)
-			p := colors(c.Theme())
-			c.OnShortcut(0, ui.KeyEscape, func() { window.Close() })
-			c.OnShortcut(0, ui.KeySpace, func() {
-				if opened && !failed {
-					toggleMediaFoundationPlayback(playback)
-				}
-			})
-			c.OnShortcut(0, ui.KeyM, func() {
-				if opened && !failed {
-					muted = !muted
-					applyVolume()
-				}
-			})
-			ui.Column(c).Fill().Background(p.bg).Children(func() {
-				ui.Box(c).Grow(1).FillWidth().MinHeight(0).Background(ui.Hex("#0b0b0e")).Center().Children(func() {
-					ui.Video(c, playback).Fill().Fit(ui.Contain).Label("试播画面")
-					switch {
-					case failed:
-						ui.Text(c, "系统播放器无法播放此视频").Absolute().TextColor(ui.Hex("#ffffff"))
-					case playback.Err() != nil || !local && playback.Ended() || !opened && !playback.Ready() && !c.Now().Before(until):
-						failed = true
-						if !local {
-							a.win.Update(func() {
-								if a.mediaFoundationWin == window {
-									a.toast = "系统播放器无法播放此线路，已返回 mpv"
-									window.Close()
-								}
-							})
-						} else {
-							ui.Text(c, "系统播放器无法播放此视频").Absolute().TextColor(ui.Hex("#ffffff"))
-						}
-					case !playback.Ready():
-						ui.Spinner(c).Absolute()
-						c.After(100 * time.Millisecond)
-					case !opened:
-						opened = true
-						a.win.Update(func() {
-							if a.mediaFoundationWin != window || a.generation != generation || a.closing {
-								return
-							}
-							if a.shown && !a.stats.Paused && !a.captureBusy && a.recordingPath == "" {
-								a.setPlaybackPaused(true, nil)
-								pausedOriginal = true
-							} else if a.shown && !a.stats.Paused {
-								muted = true
-							}
-							applyVolume()
-						})
-					case playback.Buffering():
-						ui.Spinner(c).Absolute()
-					}
-				})
-				ui.Row(c).Height(50).PaddingX(14).AlignItems(ui.Center).Gap(8).Background(p.sidebar).BorderWidth(1, 0, 0, 0).BorderColor(p.line).Children(func() {
-					playIcon, playLabel := iconPlay, "播放 · Space"
-					if playback.Playing() {
-						playIcon, playLabel = iconPause, "暂停 · Space"
-					}
-					if iconButton(c.Key("mf-play"), playIcon, playLabel).Disabled(!opened || failed).Clicked() {
+		Content: ui.View(func() {
+			panel := &viewState{}
+			mountView(panel, func() {
+				c := ui.Current()
+				a.applyTheme()
+				p := colors(c.Theme())
+				ui.Shortcut(0, ui.KeyEscape, func() { defer redraw(); window.Close() })
+				ui.Shortcut(0, ui.KeySpace, func() {
+					defer redraw()
+					if opened && !failed {
 						toggleMediaFoundationPlayback(playback)
 					}
-					muteIcon, muteLabel := iconVolume, "静音 · M"
-					if muted || volume == 0 {
-						muteIcon, muteLabel = iconMuted, "取消静音 · M"
-					}
-					if iconButton(c.Key("mf-mute"), muteIcon, muteLabel).Disabled(!opened || failed).Clicked() {
+				})
+				ui.Shortcut(0, ui.KeyM, func() {
+					defer redraw()
+					if opened && !failed {
 						muted = !muted
 						applyVolume()
 					}
-					if ui.Slider(c, &volume, 0, 100).Width(110).Label("试播音量").Disabled(!opened || failed).Changed() {
-						muted = false
-						applyVolume()
-					}
-					ui.Box(c).Grow(1)
-					label := "关闭"
-					if !local {
-						label = "返回 mpv"
-					}
-					if ui.Button(c, label).Height(30).FontSize(12).Clicked() {
-						window.Close()
-					}
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.bg)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Background(s.Hex("#0b0b0e")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Video(playback).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill)).Label("试播画面")
+						initialPlayback := [5]bool{playback.Ready(), playback.Playing(), playback.Buffering(), playback.Ended(), playback.Err() != nil}
+						ui.Watch(func() [5]bool {
+							return [5]bool{playback.Ready(), playback.Playing(), playback.Buffering(), playback.Ended(), playback.Err() != nil}
+						}, func(v, prev [5]bool) {
+							if v != prev && v != initialPlayback {
+								panel.refresh()
+							}
+						})
+						switch {
+						case failed:
+							ui.Text("系统播放器无法播放此视频").Style(s.Position(s.Absolute), s.TextColor(s.Hex("#ffffff")))
+						case playback.Err() != nil || !local && playback.Ended() || !opened && !playback.Ready() && !c.Now().Before(until):
+							failed = true
+							if !local {
+								a.win.Update(func() {
+									defer a.refreshUI()
+									if a.mediaFoundationWin == window {
+										a.toast = "系统播放器无法播放此线路，已返回 mpv"
+										window.Close()
+									}
+								})
+							} else {
+								ui.Text("系统播放器无法播放此视频").Style(s.Position(s.Absolute), s.TextColor(s.Hex("#ffffff")))
+							}
+						case !playback.Ready():
+							ui.Spinner().Style(s.Position(s.Absolute))
+							schedule(c, 100*time.Millisecond)
+						case !opened:
+							opened = true
+							a.win.Update(func() {
+								defer a.refreshUI()
+								if a.mediaFoundationWin != window || a.generation != generation || a.closing {
+									return
+								}
+								if a.shown && !a.stats.Paused && !a.captureBusy && a.recordingPath == "" {
+									a.setPlaybackPaused(true, nil)
+									pausedOriginal = true
+								} else if a.shown && !a.stats.Paused {
+									muted = true
+								}
+								applyVolume()
+							})
+						case playback.Buffering():
+							ui.Spinner().Style(s.Position(s.Absolute))
+						}
+					})
+					ui.Row().Style(s.Height(50), s.Padding(0, 14, 0, 14), s.Align(s.Center), s.Gap(8), s.Background(p.sidebar), s.BorderColor(p.line), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+						playIcon, playLabel := iconPlay, "播放 · Space"
+						if playback.Playing() {
+							playIcon, playLabel = iconPause, "暂停 · Space"
+						}
+						iconButton(playIcon, playLabel).Disabled(!opened || failed).OnClick(func() {
+							defer redraw()
+							toggleMediaFoundationPlayback(playback)
+						})
+						muteIcon, muteLabel := iconVolume, "静音 · M"
+						if muted || volume == 0 {
+							muteIcon, muteLabel = iconMuted, "取消静音 · M"
+						}
+						iconButton(muteIcon, muteLabel).Disabled(!opened || failed).OnClick(func() {
+							defer redraw()
+							muted = !muted
+							applyVolume()
+						})
+						sliderValue(&volume, 0, 100).Style(s.Width(110)).Label("试播音量").Disabled(!opened || failed).OnChange(func() {
+							muted = false
+							applyVolume()
+						})
+						ui.Box().Style(s.Grow(1))
+						label := "关闭"
+						if !local {
+							label = "返回 mpv"
+						}
+						ui.Button(label).Style(s.Height(30), s.FontSize(12)).OnClick(func() {
+							defer redraw()
+							window.Close()
+						})
+					})
 				})
 			})
 		}),

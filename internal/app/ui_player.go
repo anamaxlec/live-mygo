@@ -10,13 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/player"
 )
 
 const watchControlsTimeout = 2800 * time.Millisecond
 
-func (a *app) revealControls() { a.controlsUntil = time.Now().Add(watchControlsTimeout) }
+func (a *app) revealControls() { a.controlsUntil = a.mainView.now().Add(watchControlsTimeout) }
 func (a *app) playerMenuOpen() bool {
 	return a.qualityOpen || a.sourceOpen || a.danmakuOpen || a.volumeOpen
 }
@@ -54,7 +55,8 @@ func watchGeometry(width, height, header, sidebar, chat float32, framed bool) wa
 	return watchLayout{Frame: frame, Video: ui.Rect{X: frame.X + edge, Y: frame.Y + edge, W: max(1, frame.W-2*edge-chat), H: max(1, frame.H-2*edge)}, ChatWidth: chat}
 }
 
-func (a *app) contentView(c *ui.Context, header float32) {
+func (a *app) contentView(header float32) {
+	c := ui.Current()
 	viewer := a.featuredViewer()
 	if a.snap {
 		viewer = a
@@ -71,10 +73,10 @@ func (a *app) contentView(c *ui.Context, header float32) {
 	if a.snap {
 		sidebar = a.snapNav
 	}
-	root := ui.Column(c.Key("watch-layout")).Fill()
+	root := ui.Column().Key("watch-layout").Style(style.Width(style.Fill), style.Height(style.Fill))
 	target := float32(0)
 	if viewer.chatVisible() {
-		target = a.chatWidth(c, sidebar)
+		target = a.chatWidth(sidebar)
 	}
 	duration := 220 * time.Millisecond
 	if a.library != nil && a.library.Preferences.FollowVideo {
@@ -88,29 +90,29 @@ func (a *app) contentView(c *ui.Context, header float32) {
 	if a.snap {
 		chatWidth = a.snapChat
 	} else {
-		chatWidth = root.AnimateTo("chat-width", target, ui.Animation{Duration: duration, Ease: ui.EaseInOut})
+		chatWidth = animatedValue("chat-width", target, ui.Animation{Duration: duration, Ease: ui.EaseInOut})
 	}
 	if !a.snap && a.page == "player" {
 		// 返回动画的播放页快照沿用离开时的布局，避免侧栏和聊天栏重新滑入。
 		a.playerNavWidth, a.playerChatWidth = sidebar, chatWidth
 	}
-	width, height := c.Size()
+	width, height := viewSize(c)
 	layout := watchGeometry(width, height, header, sidebar, chatWidth, !full)
 	floatingHeader := !full && header < .1 && (a.immersive || a.snap && a.returnImmersive)
 	inset, edge, radius := float32(0), float32(0), float32(0)
 	if !full {
 		inset, edge, radius = watchFrameInset, watchFrameBorder, watchFrameRadius
 	}
-	if a.surface != nil && (!a.snap || a.cardOpening(c)) {
+	if a.surface != nil && (!a.snap || a.cardOpening()) {
 		a.surface.SetCorners(float64(max(0, radius-edge)), chatWidth < .1)
 	}
 	p := colors(c.Theme())
-	chrome := a.watchChrome(c)
+	chrome := a.watchChrome()
 	root.Children(func() {
 		if header > 0 {
-			ui.Box(c).Height(header).Shrink(0)
+			ui.Box().Style(style.Height(header), style.NoShrink(true))
 		}
-		body := ui.Box(c.Key("watch-body")).Grow(1).MinHeight(0).FillWidth().Padding(inset)
+		body := ui.Box().Key("watch-body").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill), style.Padding(inset))
 		body.Draw(func(painter *ui.Painter, r ui.Rect) {
 			if inset == 0 {
 				return
@@ -122,25 +124,23 @@ func (a *app) contentView(c *ui.Context, header float32) {
 			painter.Fill(ui.Rect{X: r.X + r.W - inset, Y: r.Y + inset, W: inset, H: r.H - 2*inset}, chrome, 0)
 		})
 		body.Children(func() {
-			frame := ui.Box(c.Key("watch-frame")).Fill().Radius(radius).Label("直播间内容容器")
+			frame := ui.Box().Key("watch-frame").Style(style.Width(style.Fill), style.Height(style.Fill), style.Radius(radius)).Label("直播间内容容器")
 			frame.Children(func() {
-				ui.Column(c).Fill().Padding(edge).Radius(radius).Clip().Children(func() {
-					ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-						a.splitVideoView(c, layout.Video, floatingHeader)
-						ui.Box(c.Key("chat-reveal")).Width(chatWidth).Shrink(0).FillHeight().Radius(0, max(0, radius-edge), max(0, radius-edge), 0).Clip().Hidden(chatWidth < .1).Children(func() { viewer.chatView(c, chatWidth) })
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(edge), style.Radius(radius), style.Overflow(style.Clip)).Children(func() {
+					ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+						a.splitVideoView(layout.Video, floatingHeader)
+						ui.Box().Key("chat-reveal").Style(style.Width(chatWidth), style.NoShrink(true), style.Height(style.Fill), style.Overflow(style.Clip), style.Radius(0, max(0, radius-edge), max(0, radius-edge), 0)).Hidden(chatWidth < .1).Children(func() { viewer.chatView(chatWidth) })
 					})
 				})
 				if chatWidth > 0 {
-					a.chatResizeHandle(c, chatWidth, edge)
+					a.chatResizeHandle(chatWidth, edge)
 				}
 				if chatWidth < .1 && viewer.connectionPending(false) {
-					ui.Box(c.Key("video-connection-layer")).Absolute().Top(12).Right(12).
-						Bottom(transportBottom + transportHeight(layout.Video.W) + 12).
-						Width(min(280, max(1, layout.Video.W-24))).Justify(ui.End).PassThrough().
-						Children(func() { viewer.connectionCard(c) })
+					ui.Box().Key("video-connection-layer").Style(style.Position(style.Absolute), style.Top(12), style.Right(12), style.Bottom(transportBottom+transportHeight(layout.Video.W)+12), style.Width(min(280, max(1, layout.Video.W-24))), style.Justify(style.End)).PassThrough(true).
+						Children(func() { viewer.connectionCard() })
 				}
 				if !full {
-					ui.Box(c.Key("watch-frame-edge")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(radius).PassThrough().Role(ui.RoleNone).Draw(func(painter *ui.Painter, r ui.Rect) {
+					ui.Box().Key("watch-frame-edge").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Radius(radius)).PassThrough(true).Role(ui.RoleNone).Draw(func(painter *ui.Painter, r ui.Rect) {
 						paintWatchCornerBackdrop(painter, r, radius, chrome)
 						paintWatchFrame(painter, r, p, radius)
 					})
@@ -151,7 +151,7 @@ func (a *app) contentView(c *ui.Context, header float32) {
 }
 
 // 手动外观使用实色底板，圆角外侧也覆盖同色；系统磨砂模式仍透出原生材质。
-func paintWatchCornerBackdrop(p *ui.Painter, r ui.Rect, radius float32, chrome ui.Color) {
+func paintWatchCornerBackdrop(p *ui.Painter, r ui.Rect, radius float32, chrome style.Color) {
 	if radius <= 0 || chrome.A == 0 {
 		return
 	}
@@ -169,28 +169,29 @@ func paintWatchCornerBackdrop(p *ui.Painter, r ui.Rect, radius float32, chrome u
 // 描边在内容之上，容器外侧保持系统底板。
 func paintWatchFrame(p *ui.Painter, r ui.Rect, palette palette, radius float32) {
 	half := watchFrameBorder / 2
-	p.Stroke(ui.Rect{X: r.X + half, Y: r.Y + half, W: r.W - watchFrameBorder, H: r.H - watchFrameBorder}, palette.line, radius-half, watchFrameBorder)
+	p.Border(ui.Rect{X: r.X + half, Y: r.Y + half, W: r.W - watchFrameBorder, H: r.H - watchFrameBorder}, palette.line, watchFrameBorder, radius-half)
 }
 
-func (a *app) watchChrome(c *ui.Context) ui.Color {
+func (a *app) watchChrome() style.Color {
+	c := ui.Current()
 	if a.snap {
 		// 快照层下面压着浏览页，不能再透出窗口材质当底色。
 		return colors(c.Theme()).sidebar
 	}
-	if c.Vibrancy() && !a.customAppearance() {
+	if c.Vibrancy().Get() && !a.customAppearance() {
 		// 透出窗口已经启用的 NSVisualEffectView，而不是用半透明灰色模拟磨砂。
-		return ui.Transparent
+		return style.Transparent
 	}
 	return colors(c.Theme()).sidebar
 }
 
 const watchNavigationWidth, watchTitleGap, watchBackOffset float32 = 65, 12, 35
 
-func watchHeaderInset(c *ui.Context) float32 {
-	return browseSidebarLeft(c)
+func watchHeaderInset() float32 {
+	return browseSidebarLeft()
 }
 
-func (a *app) watchHeader(c *ui.Context) {
+func (a *app) watchHeader() {
 	viewer := a.featuredViewer()
 	if a.snap {
 		viewer = a
@@ -205,47 +206,52 @@ func (a *app) watchHeader(c *ui.Context) {
 	if a.snap {
 		sidebar = a.snapNav
 	}
-	inset := watchHeaderInset(c)
+	inset := watchHeaderInset()
 	// 侧栏与返回按钮锚定在固定位置，不随侧栏展开/收起左右漂移；标题仍对齐播放器左边线。
 	gap := max(watchTitleGap, sidebar+watchFrameInset+watchFrameBorder-inset-watchNavigationWidth)
-	ui.Box(c).Fill().Background(a.watchChrome(c)).Children(func() {
-		a.watchHeaderControls(c, viewer, inset, titlebarRight(c, 16), gap, false)
+	ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(a.watchChrome())).Children(func() {
+		a.watchHeaderControls(viewer, inset, titlebarRight(16), gap, false)
 	})
 }
 
-func (a *app) watchHeaderControls(c *ui.Context, viewer *app, left, right, gap float32, floating bool) {
+func (a *app) watchHeaderControls(viewer *app, left, right, gap float32, floating bool) {
+	c := ui.Current()
 	p := colors(c.Theme())
 	navWidth, navGap, actionGap := watchNavigationWidth, float32(5), float32(0)
 	titleSize, titleGap := float32(13.5), float32(5)
-	button := func(c *ui.Context, icon *ui.SVG, label string, active ...bool) ui.Element {
+	button := func(icon *ui.SVG, label string, active ...bool) ui.Element {
 		if floating {
-			return viewer.mediaButton(c, icon, label, active...)
+			return viewer.mediaButton(icon, label, active...)
 		}
-		return iconButton(c, icon, label, active...)
+		return iconButton(icon, label, active...)
 	}
 	if floating {
 		p = colors(ui.DarkTheme())
 		navWidth, navGap, actionGap = 74, 10, 10
 		titleSize, titleGap = 13, 3
 	}
-	ui.Row(c).Fill().Padding(0, right, 0, left).Gap(actionGap).AlignItems(ui.Center).DragWindow().Children(func() {
-		ui.Row(c).Width(navWidth).Shrink(0).Gap(navGap).AlignItems(ui.Center).Children(func() {
-			if button(c.Key("watch-sidebar"), iconSidebar, "显示 / 隐藏导航侧栏").Clicked() {
+	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, right, 0, left), style.Gap(actionGap), style.Align(style.Center)).DragWindow().Children(func() {
+		ui.Row().Style(style.Width(navWidth), style.NoShrink(true), style.Gap(navGap), style.Align(style.Center)).Children(func() {
+			button(iconSidebar, "显示 / 隐藏导航侧栏").OnClick(func() {
+				defer redraw()
 				a.focusMode = !a.focusMode
 				a.fitWindowToVideo(false)
-			}
-			back := button(c.Key("watch-back"), iconBack, "返回列表 · Esc")
+			})
+			back := button(iconBack, "返回列表 · Esc")
 			if a.snap {
-				back.Label("").Tooltip("").Role(ui.RoleNone).PassThrough()
-			} else if back.Clicked() {
-				a.backToBrowse(c)
+				back.Label("").Tooltip("").Role(ui.RoleNone).PassThrough(true)
+			} else {
+				back.OnClick(func() {
+					defer redraw()
+					a.backToBrowse()
+				})
 			}
 		})
 		if gap > 0 {
-			ui.Box(c).Width(gap).Shrink(0)
+			ui.Box().Style(style.Width(gap), style.NoShrink(true))
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(titleGap).Children(func() {
-			ui.Text(c, viewer.title).FontSize(titleSize).FontWeight(600).TextColor(p.text).SingleLine()
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(titleGap)).Children(func() {
+			ui.Text(viewer.title).Style(style.FontSize(titleSize), style.FontWeight(600), style.TextColor(p.text), style.SingleLine(true))
 			var meta []string
 			for _, text := range []string{viewer.targetRoom.Platform.Name(), viewer.targetRoom.Anchor, viewer.targetRoom.Category} {
 				if text != "" {
@@ -253,112 +259,153 @@ func (a *app) watchHeaderControls(c *ui.Context, viewer *app, left, right, gap f
 				}
 			}
 			if len(meta) > 0 {
-				ui.Text(c, strings.Join(meta, " · ")).FontSize(10.5).TextColor(p.muted).SingleLine()
+				ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(10.5), style.TextColor(p.muted), style.SingleLine(true))
 			}
 		})
 		if viewer.connectionBusy() {
-			ui.Spinner(c).Size(12, 12).MarginX(6)
+			ui.Spinner().Style(style.Width(12), style.Height(12), style.Margin(0, 6, 0, 6))
 		}
 		if viewer.recordingPath != "" {
-			ui.Text(c, viewer.recordingLabel()).FontSize(11).TextColor(p.danger).MarginX(6)
+			ui.Text(viewer.recordingLabel()).Style(style.FontSize(11), style.TextColor(p.danger), style.Margin(0, 6, 0, 6))
 		}
-		if button(c.Key("watch-search"), iconSearch, shortcutLabel("快捷搜索直播 · ⌘L")).Clicked() {
+		button(iconSearch, shortcutLabel("快捷搜索直播 · ⌘L")).OnClick(func() {
+			defer redraw()
 			a.openQuickSearch()
-		}
+		})
 		if viewer.stream != nil && a.library != nil {
 			icon, label := iconHeart, "关注直播间"
 			if a.library.Has(viewer.stream.Room) {
 				icon, label = iconHeartFilled, "取消关注"
 			}
-			if button(c.Key("watch-follow"), icon, label).Clicked() {
+			button(icon, label).OnClick(func() {
+				defer redraw()
 				a.toggleFavorite(viewer.stream.Room)
-			}
+			})
 		}
-		more := button(c.Key("room-options"), iconMore, "直播间选项")
+		more := button(iconMore, "直播间选项")
 		more.Menu(func(m *ui.Menu) {
 			viewer.captureMenu(m)
 			m.Separator()
 			viewer.mediaFoundationMenu(m)
-			if m.Item("系统画中画").Checked(viewer.systemPicture != nil).Disabled(viewer.systemPicture == nil && !viewer.canOpenSystemPicture()).Chosen() {
+			m.Item("系统画中画").Checked(viewer.systemPicture != nil).Disabled(viewer.systemPicture == nil && !viewer.canOpenSystemPicture()).OnClick(func() {
+				defer redraw()
 				viewer.toggleSystemPicture()
-			}
-			if m.Item("只听声音").Checked(viewer.audioOnly()).Disabled(viewer.audioModeChanging).Chosen() {
+			})
+			m.Item("只听声音").Checked(viewer.audioOnly()).Disabled(viewer.audioModeChanging).OnClick(func() {
+				defer redraw()
 				viewer.setAudioOnly(!viewer.audioOnly())
-			}
-			if m.Item("回到实时").Disabled(viewer.stream == nil || viewer.busy).Chosen() {
+			})
+			m.Item("回到实时").Disabled(viewer.stream == nil || viewer.busy).OnClick(func() {
+				defer redraw()
 				viewer.reloadStream()
-			}
+			})
 			m.Separator()
-			if a.library != nil && m.Item("窗口跟随画面比例").Checked(a.library.Preferences.FollowVideo).Chosen() {
-				a.toggleFollowVideo()
+			if a.library != nil {
+				m.Item("窗口跟随画面比例").Checked(a.library.Preferences.FollowVideo).OnClick(func() {
+					defer redraw()
+					a.toggleFollowVideo()
+				})
 			}
 			viewer.roomPreferencesMenu(m)
 			if viewer.targetRoom.ID != "" {
 				m.Separator()
-				viewer.roomMenu(c, m, viewer.targetRoom, false)
+				viewer.roomMenu(m, viewer.targetRoom, false)
 			}
 			m.Separator()
-			if m.Item("结束观看").Chosen() {
+			m.Item("结束观看").OnClick(func() {
+				defer redraw()
 				a.stop()
-				a.backToBrowse(c)
-			}
+				a.backToBrowse()
+			})
 		})
-		if button(c.Key("watch-settings"), iconSettings, shortcutLabel("设置 · ⌘,")).Clicked() {
+		button(iconSettings, shortcutLabel("设置 · ⌘,")).OnClick(func() {
+			defer redraw()
 			a.settingsWindow(0)
-		}
+		})
 	})
 }
 
-func (a *app) videoView(c *ui.Context, frame ui.Rect, floatingHeader bool) {
+func (a *app) videoView(frame ui.Rect, floatingHeader bool) {
+	c := ui.Current()
 	if !a.snap {
 		a.takeVideoFrame()
 	}
-	video := ui.Box(c.Key("video")).Width(frame.W).FillHeight().Shrink(0).MinHeight(0).Role(ui.RoleGroup).Focusable().FocusRing(false).Label("直播画面，双击切换全屏")
+	video := ui.Box().Key("video").Style(style.Width(frame.W), style.Height(style.Fill), style.NoShrink(true), style.MinHeight(0)).Role(ui.RoleGroup).Focusable().FocusRing(false).Label("直播画面，双击切换全屏")
 	if !a.snap {
-		video.Bind(&a.transportHandle)
+		video.Ref(&a.transportHandle)
+		if a.focusVideo {
+			video.Focus()
+			a.focusVideo = false
+		}
 	}
 	if a.companion {
-		video.FillWidth()
+		video.Style(style.Width(style.Fill))
 	}
 	if runtime.GOOS == "windows" || a.snap || a.audioOnly() || a.waitingForVideo() {
-		video.Background(ui.Hex("#0b0b0e"))
+		video.Style(style.Background(style.Hex("#0b0b0e")))
 	}
 	width := frame.W
 
-	x, y, over := video.PointerPosition()
-	// 画面可聚焦以接收快捷键；Space 必须先认领，避免退化为普通容器点击。
-	if video.Focused() && video.Shortcut(0, ui.KeyTab) {
-		a.controlsUntil = c.Now().Add(2800 * time.Millisecond)
-		a.focusControls = true
-		a.controlsKeyboard = true
+	if !a.snap && !a.controlsKeyboard && !a.playerMenuOpen() && !a.embedded {
+		ui.Shortcut(0, ui.KeyTab, func() { a.revealControls(); a.focusControls = true; a.controlsKeyboard = true; redraw() })
 	}
-	if video.Focused() && video.Shortcut(0, ui.KeySpace) {
-		a.togglePause()
-	}
-	if over && (!a.pointerIn || x != a.pointerX || y != a.pointerY) {
+	video.OnKey(func(e ui.KeyEvent) bool {
+		if !video.Focused() {
+			return false
+		}
+
+		switch e.Key {
+		case ui.KeyTab:
+			a.revealControls()
+			a.focusControls = true
+			a.controlsKeyboard = true
+			redraw()
+			return true
+		case ui.KeySpace:
+			a.togglePause()
+			return true
+		}
+		return false
+	})
+	video.OnPointerMove(func(x, y float32) {
+		if a.pointerIn && x == a.pointerX && y == a.pointerY {
+			return
+		}
+		wasHidden := !c.Now().Before(a.controlsUntil)
+		a.pointerX, a.pointerY, a.pointerIn = x, y, true
 		a.controlsKeyboard = false
 		a.revealControls()
-	}
-	a.pointerX, a.pointerY, a.pointerIn = x, y, over
-	if video.DoubleClicked() && a.win != nil {
-		a.win.ToggleFullScreen()
-		a.revealControls()
-	}
-	if video.Clicked() {
+		if wasHidden {
+			a.focusVideo = true
+			redraw()
+		}
+	})
+	doubleClick(video, func() {
+		if a.win != nil {
+			a.win.ToggleFullScreen()
+			a.revealControls()
+		}
+	})
+	video.OnClick(func() {
+		video.Focus()
+		if !c.Now().Before(a.controlsUntil) && !a.controlsKeyboard {
+			a.focusVideo = true
+			redraw()
+		}
 		a.controlsKeyboard = false
 		a.revealControls()
-	}
-	held := a.controlsHeld
+	})
+	held := a.controlsHeld || a.controlsKeyboard
 	a.controlsHeld = false
 	visible := !a.shown || a.busy || a.playerMenuOpen() || held || c.Now().Before(a.controlsUntil)
 	target := float32(0)
 	if visible {
 		target = 1
 	}
-	opacity := video.Animate("controls", target, 160*time.Millisecond)
+	opacity := target
 	if visible && a.shown && !a.busy && !a.playerMenuOpen() {
 		if remaining := a.controlsUntil.Sub(c.Now()); remaining > 0 {
-			c.After(remaining)
+			schedule(c, remaining)
 		}
 	}
 	video.Children(func() {
@@ -375,59 +422,62 @@ func (a *app) videoView(c *ui.Context, frame ui.Rect, floatingHeader bool) {
 			}
 		}
 		if hasImage && bitmap != nil && !a.audioOnly() {
-			ui.Image(c, bitmap).Absolute().Left(0).Top(0).Width(frame.W).Height(frame.H).Fit(fit).Role(ui.RoleNone).PassThrough()
+			ui.Image(bitmap).Fit(fit).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(frame.W), style.Height(frame.H)).Role(ui.RoleNone).PassThrough(true)
 		}
-		a.barrageView(c, frame.W, frame.H)
+		a.barrageView(frame.W, frame.H)
 		if a.audioOnly() {
-			ui.Column(c).Absolute().Fill().Center().Gap(12).Children(func() {
-				ui.Icon(c, iconVolume).Size(38, 38).TextColor(ui.RGBA(255, 255, 255, .65))
-				ui.Text(c, "只听声音").FontSize(14).TextColor(ui.RGBA(255, 255, 255, .8))
-				if ui.Button(c, "恢复画面").Height(30).FontSize(12).Disabled(a.audioModeChanging).Clicked() {
+			ui.Column().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(12)).Children(func() {
+				ui.Icon(iconVolume).Style(style.Width(38), style.Height(38), style.TextColor(style.RGBA(255, 255, 255, .65)))
+				ui.Text("只听声音").Style(style.FontSize(14), style.TextColor(style.RGBA(255, 255, 255, .8)))
+				ui.Button("恢复画面").Style(style.Height(30), style.FontSize(12)).Disabled(a.audioModeChanging).OnClick(func() {
+					defer redraw()
 					a.setAudioOnly(false)
-				}
+				})
 			})
 		}
 		if a.companion {
-			a.companionHeader(c, opacity)
+			a.companionHeader(opacity)
 		}
 		if floatingHeader {
 			owner := a
 			if a.embedded {
 				owner = a.parent
 			}
-			owner.immersiveHeader(c, a, opacity)
+			owner.immersiveHeader(a, opacity)
 		}
 		// 绘制层透明，原生视频就在其下；控制层始终位于视频内部。
 		if opacity > .005 {
-			ui.Box(c.Key("bottom-shade")).Absolute().Left(0).Right(0).Bottom(0).Height(132).Opacity(opacity).LinearGradient(ui.LinearGradient{Angle: 180, From: ui.Transparent, To: ui.RGBA(0, 0, 0, .28)})
+			ui.Box().Key("bottom-shade").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(132), style.Opacity(opacity), ui.GradientFill(ui.LinearGradient{Angle: 180, From: style.Transparent, To: style.RGBA(0, 0, 0, .28)}))
 		}
 		if a.shown || a.stream != nil || a.targetRoom.ID != "" {
-			a.transportView(c, width, opacity)
+			a.transportView(width, opacity)
 		}
 		if a.win != nil && a.win.IsFullScreen() {
-			ui.Row(c.Key("full-top")).Absolute().Left(18).Right(18).Top(16).Height(42).Opacity(opacity).Hidden(opacity < .005).Gap(10).AlignItems(ui.Center).Children(func() {
-				if a.mediaButton(c, iconBack, "退出全屏").Clicked() {
+			ui.Row().Key("full-top").Style(style.Position(style.Absolute), style.Left(18), style.Right(18), style.Top(16), style.Height(42), style.Opacity(opacity), style.Gap(10), style.Align(style.Center)).Hidden(opacity < .005).Children(func() {
+				a.mediaButton(iconBack, "退出全屏").OnClick(func() {
+					defer redraw()
 					a.win.SetFullScreen(false)
-				}
-				ui.Text(c, a.title).FontSize(13).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine().Grow(1).MinWidth(0)
-				if a.mediaButton(c, iconSearch, shortcutLabel("快捷搜索直播 · ⌘L")).Clicked() {
+				})
+				ui.Text(a.title).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.RGB(255, 255, 255)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				a.mediaButton(iconSearch, shortcutLabel("快捷搜索直播 · ⌘L")).OnClick(func() {
+					defer redraw()
 					if a.embedded {
 						a.parent.openQuickSearch()
 					} else {
 						a.openQuickSearch()
 					}
-				}
+				})
 			})
 		}
 	})
-	if held && !a.controlsHeld {
+	if held && !a.controlsKeyboard && !a.controlsHeld {
 		a.controlsUntil = c.Now().Add(2800 * time.Millisecond)
-		c.After(2800 * time.Millisecond)
+		schedule(c, 2800*time.Millisecond)
 	}
-	if a.surface != nil && (!a.snap || a.cardOpening(c)) {
-		_, height := c.Size()
+	if a.surface != nil && (!a.snap || a.cardOpening()) {
+		_, height := viewSize(c)
 		if !a.surface.SetBounds(float64(frame.X), float64(frame.Y), float64(frame.W), float64(frame.H), float64(height)) {
-			c.After(12 * time.Millisecond)
+			schedule(c, 12*time.Millisecond)
 		}
 		a.surface.Show(a.surfaceShouldShow())
 	}
@@ -446,150 +496,139 @@ func (a *app) surfaceShouldShow() bool {
 	return (inPlayer || handoff) && a.shown && !a.minimized && !a.audioOnly()
 }
 
-func (a *app) mediaButton(c *ui.Context, icon *ui.SVG, label string, active ...bool) ui.Element {
-	b := ui.ButtonBase(c).Size(32, 32).Radius(8).Center().Label(label).Tooltip(label)
-	ink := ui.RGBA(255, 255, 255, .79)
+func (a *app) mediaButton(icon *ui.SVG, label string, active ...bool) ui.Element {
+	c := ui.Current()
+	b := ui.ButtonBase().Style(style.Width(32), style.Height(32), style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).Label(label).Tooltip(label)
+	ink := style.RGBA(255, 255, 255, .79)
 	if len(active) > 0 {
 		b.Role(ui.RoleToggleButton).Checked(active[0])
 		if active[0] {
-			ink = ui.RGB(255, 255, 255)
+			ink = style.RGB(255, 255, 255)
 		}
 	}
-	bg := ui.Transparent
+	bg := style.Transparent
 	if len(active) > 0 && active[0] {
-		bg = ui.RGBA(255, 255, 255, .07)
+		bg = style.RGBA(255, 255, 255, .07)
 	}
-	if b.Hovered() || b.FocusVisible() {
-		a.controlsHeld = true
-		a.controlsUntil = c.Now().Add(2800 * time.Millisecond)
-		bg = ui.RGBA(255, 255, 255, .12)
-		ink = ui.RGB(255, 255, 255)
-	}
-	if b.Pressed() {
-		bg = ui.RGBA(255, 255, 255, .2)
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond}))
-	b.Children(func() { ui.Icon(c, icon).Size(17, 17).TextColor(ink) })
+	b.Style(style.Background(bg))
+	b.Style(style.Hover(style.Background(style.RGBA(255, 255, 255, .12))), style.Pressed(style.Background(style.RGBA(255, 255, 255, .2))))
+	a.holdControls(b, c)
+	b.Children(func() { ui.Icon(icon).Style(style.Width(17), style.Height(17), style.TextColor(ink)) })
 	return b
 }
 
-func (a *app) mediaTextButton(c *ui.Context, text, label string) ui.Element {
-	b := ui.ButtonBase(c).Height(32).PaddingX(8).Radius(7).Gap(4).AlignItems(ui.Center).Label(label).Tooltip(label)
-	if b.Hovered() || b.FocusVisible() {
-		a.controlsHeld = true
-		a.controlsUntil = c.Now().Add(2800 * time.Millisecond)
-		b.Background(ui.RGBA(255, 255, 255, .12))
-	}
-	if b.Pressed() {
-		b.Background(ui.RGBA(255, 255, 255, .2))
-	}
+func (a *app) mediaTextButton(text, label string) ui.Element {
+	c := ui.Current()
+	b := ui.ButtonBase().Style(style.Height(32), style.Padding(0, 8, 0, 8), style.Radius(7), style.Gap(4), style.Align(style.Center)).Label(label).Tooltip(label)
+	b.Style(style.Hover(style.Background(style.RGBA(255, 255, 255, .12))), style.Pressed(style.Background(style.RGBA(255, 255, 255, .2))))
+	a.holdControls(b, c)
 	b.Children(func() {
-		ui.Text(c, text).FontSize(11.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, .9)).SingleLine()
-		ui.Icon(c, iconChevronDown).Size(10, 10).TextColor(ui.RGBA(255, 255, 255, .55))
+		ui.Text(text).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.RGBA(255, 255, 255, .9)), style.SingleLine(true))
+		ui.Icon(iconChevronDown).Style(style.Width(10), style.Height(10), style.TextColor(style.RGBA(255, 255, 255, .55)))
 	})
 	return b
 }
 
-func mediaDivider(c *ui.Context) {
-	ui.Box(c).Size(1, 18).MarginX(5).Background(ui.RGBA(255, 255, 255, .12))
+func mediaDivider() {
+	ui.Box().Style(style.Width(1), style.Height(18), style.Margin(0, 5, 0, 5), style.Background(style.RGBA(255, 255, 255, .12)))
 }
 
 func watchControlsWidth(width float32) float32 {
 	return min(724, max(1, width-36))
 }
 
-var watchControlsBackground = ui.RGBA(27, 28, 32, .87)
-var watchControlsBorder = ui.RGBA(255, 255, 255, .14)
+var watchControlsBackground = style.RGBA(27, 28, 32, .87)
+var watchControlsBorder = style.RGBA(255, 255, 255, .14)
 
 func floatingWatchControls(panel ui.Element) ui.Element {
-	return panel.Radius(15).Background(watchControlsBackground).Border(1, watchControlsBorder)
+	return panel.Style(style.Radius(15), style.Background(watchControlsBackground), style.BorderWidth(1), style.BorderColor(watchControlsBorder))
 }
 
-func (a *app) transportView(c *ui.Context, width, opacity float32) {
+func (a *app) transportView(width, opacity float32) {
+	c := ui.Current()
 	if a.companion {
-		a.companionControls(c, width, opacity)
+		a.companionControls(width, opacity)
 		return
 	}
 	compact := width < compactTransportWidth
 	panelWidth := watchControlsWidth(width)
-	panel := floatingWatchControls(ui.Column(c.Key("embedded-controls"))).Absolute().Left((width-panelWidth)/2).
-		Bottom(transportBottom).Width(panelWidth).Height(transportHeight(width)).Padding(9, 10).Opacity(opacity).Hidden(opacity < .005)
-	if panel.Hovered() || a.controlsKeyboard && panel.FocusWithin() {
-		a.controlsHeld = true
-		a.controlsUntil = c.Now().Add(2800 * time.Millisecond)
-	}
+	panel := floatingWatchControls(ui.Column().Key("embedded-controls")).Style(style.Position(style.Absolute), style.Left((width-panelWidth)/2), style.Bottom(transportBottom), style.Width(panelWidth), style.Height(transportHeight(width)), style.Padding(9, 10), style.Opacity(opacity)).Hidden(opacity < .005)
+	a.holdControls(panel, c)
 	panel.Children(func() {
-		ui.Row(c).Height(32).Gap(3).AlignItems(ui.Center).Children(func() {
-			a.playbackButtons(c, !compact)
-			ui.Box(c).Grow(1).MinWidth(4)
+		ui.Row().Style(style.Height(32), style.Gap(3), style.Align(style.Center)).Children(func() {
+			a.playbackButtons(!compact)
+			ui.Box().Style(style.Grow(1), style.MinWidth(4))
 			if !compact {
-				a.streamControls(c, false)
+				a.streamControls(false)
 			} else {
 				status := "直播中"
 				if a.stats.Paused {
 					status = "已暂停"
 				}
-				ui.Box(c).Size(4, 4).Radius(2).Background(ui.Hex("#f47c88"))
-				ui.Text(c, status).FontSize(10.5).TextColor(ui.RGBA(255, 255, 255, .65)).MarginX(6)
+				ui.Box().Style(style.Width(4), style.Height(4), style.Radius(2), style.Background(style.Hex("#f47c88")))
+				ui.Text(status).Style(style.FontSize(10.5), style.TextColor(style.RGBA(255, 255, 255, .65)), style.Margin(0, 6, 0, 6))
 			}
 		})
 		if compact {
-			ui.Row(c).Height(32).Margin(6, 0, 0, 0).Gap(3).AlignItems(ui.Center).Children(func() { a.streamControls(c, true) })
+			ui.Row().Style(style.Height(32), style.Margin(6, 0, 0, 0), style.Gap(3), style.Align(style.Center)).Children(func() { a.streamControls(true) })
 		}
 	})
 	if a.focusControls && opacity > .01 {
-		a.playControl.Focus(c)
+
+		a.playControl.Focus()
 		a.focusControls = false
 	}
 }
 
-func (a *app) playbackButtons(c *ui.Context, volumeSlider bool) {
+func (a *app) playbackButtons(volumeSlider bool) {
+	c := ui.Current()
 	icon, label := iconPause, "暂停 · Space"
 	if a.stats.Paused {
 		icon, label = iconPlay, "继续 · Space"
 	}
-	if a.mediaButton(c.Key("play-pause"), icon, label).Bind(&a.playControl).Size(35, 32).Disabled(!a.shown).Clicked() {
+	a.mediaButton(icon, label).Ref(&a.playControl).Style(style.Width(35), style.Height(32)).Disabled(!a.shown).OnClick(func() {
+		defer redraw()
 		a.togglePause()
-	}
-	if a.mediaButton(c.Key("reload"), iconRefresh, shortcutLabel("重新连接 · ⌘R")).Disabled(a.busy || a.targetRoom.ID == "").Clicked() {
+	})
+	a.mediaButton(iconRefresh, shortcutLabel("重新连接 · ⌘R")).Disabled(a.busy || a.targetRoom.ID == "").OnClick(func() {
+		defer redraw()
 		a.reloadStream()
-	}
-	mediaDivider(c)
+	})
+	mediaDivider()
 	volumeIcon := iconVolume
 	if a.stats.Muted || a.volume == 0 {
 		volumeIcon = iconMuted
 	}
-	if a.mediaButton(c.Key("mute"), volumeIcon, "静音 / 取消静音 · M").Clicked() {
+	a.mediaButton(volumeIcon, "静音 / 取消静音 · M").OnClick(func() {
+		defer redraw()
 		a.toggleMute()
-	}
+	})
 	if volumeSlider {
 		// 白色的滑轨与圆形滑块，在深色控制条上保持足够对比。
-		slider := ui.SliderBase(c.Key("volume"), &a.volume, 0, 100).Width(66).Height(26).PaddingX(5).Label("播放音量")
+		slider := boundVolumeSlider(&a.volume).Key("volume").Style(style.Width(66), style.Height(26), style.Padding(0, 5, 0, 5)).Label("播放音量")
 		value := a.volume
 		slider.Draw(func(p *ui.Painter, r ui.Rect) {
 			w := r.W - 10
 			x := r.X + 5 + w*float32(value/100)
-			p.Fill(ui.Rect{X: r.X + 5, Y: r.Y + 11.5, W: w, H: 3}, ui.RGBA(255, 255, 255, .24), 2)
-			p.Fill(ui.Rect{X: r.X + 5, Y: r.Y + 11.5, W: x - r.X - 5, H: 3}, ui.RGBA(255, 255, 255, .75), 2)
-			p.Fill(ui.Rect{X: x - 4.5, Y: r.Y + 8.5, W: 9, H: 9}, ui.RGB(255, 255, 255), 5)
+			p.Fill(ui.Rect{X: r.X + 5, Y: r.Y + 11.5, W: w, H: 3}, style.RGBA(255, 255, 255, .24), 2)
+			p.Fill(ui.Rect{X: r.X + 5, Y: r.Y + 11.5, W: x - r.X - 5, H: 3}, style.RGBA(255, 255, 255, .75), 2)
+			p.Fill(ui.Rect{X: x - 4.5, Y: r.Y + 8.5, W: 9, H: 9}, style.RGB(255, 255, 255), 5)
 		})
-		if slider.Hovered() || slider.FocusVisible() {
-			a.controlsHeld = true
-			a.controlsUntil = c.Now().Add(2800 * time.Millisecond)
-		}
-		if slider.Changed() {
+		a.holdControls(slider, c)
+		slider.OnChange(func() {
 			a.setVolume()
-		}
+		})
 	} else {
-		volume := a.mediaTextButton(c.Key("volume-popup"), fmt.Sprintf("%.0f%%", a.volume), "播放音量")
-		if volume.Clicked() {
+		volume := a.mediaTextButton(fmt.Sprintf("%.0f%%", a.volume), "播放音量")
+		volume.OnClick(func() {
+			defer redraw()
 			a.volumeOpen = !a.volumeOpen
-		}
-		a.mediaPopover(c, volume, &a.volumeOpen, 190, func() {
-			ui.Text(c, "音量").FontSize(12).FontWeight(600).TextColor(colors(c.Theme()).text).Margin(0, 0, 12, 0)
-			if ui.Slider(c, &a.volume, 0, 100).Width(162).Label("播放音量").Changed() {
+		})
+		a.mediaPopover(volume, &a.volumeOpen, 190, func() {
+			ui.Text("音量").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(colors(c.Theme()).text), style.Margin(0, 0, 12, 0))
+			sliderValue(&a.volume, 0, 100).Style(style.Width(162)).Label("播放音量").OnChange(func() {
 				a.setVolume()
-			}
+			})
 		})
 	}
 }
@@ -609,36 +648,40 @@ func (a *app) setVolume() {
 	}
 }
 
-func (a *app) streamControls(c *ui.Context, compact bool) {
-	a.qualitySelector(c)
-	a.sourceSelector(c)
+func (a *app) streamControls(compact bool) {
+	a.qualitySelector()
+	a.sourceSelector()
 	if compact {
-		ui.Box(c).Grow(1).MinWidth(1)
+		ui.Box().Style(style.Grow(1), style.MinWidth(1))
 	}
-	mediaDivider(c)
+	mediaDivider()
 	if a.targetRoom.Platform == platforms.FLive {
-		if a.mediaButton(c.Key("playback-settings"), iconTune, "播放设置").Clicked() {
+		a.mediaButton(iconTune, "播放设置").OnClick(func() {
+			defer redraw()
 			a.settingsWindow(settingsPlayback)
-		}
+		})
 	} else {
 		danmakuIcon, danmakuLabel := iconDanmaku, "关闭画面弹幕 · D"
 		if !a.barrageVisible() {
 			danmakuIcon, danmakuLabel = iconDanmakuOff, "开启画面弹幕 · D"
 		}
-		if a.mediaButton(c.Key("barrage"), danmakuIcon, danmakuLabel, a.barrageVisible()).Disabled(a.audioOnly()).Clicked() {
+		a.mediaButton(danmakuIcon, danmakuLabel, a.barrageVisible()).Disabled(a.audioOnly()).OnClick(func() {
+			defer redraw()
 			a.toggleBarrage()
-		}
-		settings := a.mediaButton(c.Key("barrage-settings"), iconTune, "弹幕与画面设置")
-		if settings.Clicked() {
+		})
+		settings := a.mediaButton(iconTune, "弹幕与画面设置")
+		settings.OnClick(func() {
+			defer redraw()
 			a.danmakuOpen = !a.danmakuOpen
-		}
-		a.mediaPopover(c, settings, &a.danmakuOpen, 320, func() { a.barrageSettings(c) })
+		})
+		a.mediaPopover(settings, &a.danmakuOpen, 320, func() { a.barrageSettings() })
 	}
-	if a.mediaButton(c.Key("companion"), iconCompanion, "工作陪伴小窗").Disabled(!a.shown || a.embedded || a.hasSideViewer()).Clicked() {
+	a.mediaButton(iconCompanion, "工作陪伴小窗").Disabled(!a.shown || a.embedded || a.hasSideViewer()).OnClick(func() {
+		defer redraw()
 		a.closePlayerMenus()
 		a.toggleCompanion()
-	}
-	sleep := a.mediaButton(c.Key("sleep-timer"), iconSleep, "睡眠定时", !a.sleepUntil.IsZero()).Disabled(!a.shown)
+	})
+	sleep := a.mediaButton(iconSleep, "睡眠定时", !a.sleepUntil.IsZero()).Disabled(!a.shown)
 	sleep.Menu(a.sleepMenu)
 	if !a.sleepUntil.IsZero() {
 		sleep.Tooltip("睡眠定时 · " + a.sleepUntil.Format("15:04") + " 停止")
@@ -653,95 +696,110 @@ func (a *app) streamControls(c *ui.Context, compact bool) {
 			chatLabel = "展开线路列表"
 		}
 	}
-	if a.mediaButton(c.Key("chat"), chatIcon, chatLabel, a.chatVisible()).Clicked() {
+	a.mediaButton(chatIcon, chatLabel, a.chatVisible()).OnClick(func() {
+		defer redraw()
 		a.toggleChat()
-	}
+	})
 	if root := a.rootApp(); !a.companion && (a.parent == nil || a.embedded) && (a.win == nil || !a.win.IsFullScreen()) {
-		if a.mediaButton(c.Key("immersive"), iconImmersive, "沉浸式观看 · T", root.immersive).Disabled(root.page != "player").Clicked() {
+		a.mediaButton(iconImmersive, "沉浸式观看 · T", root.immersive).Disabled(root.page != "player").OnClick(func() {
+			defer redraw()
 			root.toggleImmersive()
-		}
+		})
 	}
 	icon, label := iconFullscreen, shortcutLabel("全屏 · ⌃⌘F")
 	if a.win != nil && a.win.IsFullScreen() {
 		icon, label = iconExitFullscreen, "退出全屏 · Esc"
 	}
-	if a.mediaButton(c.Key("fullscreen"), icon, label).Disabled(!a.shown).Clicked() {
+	a.mediaButton(icon, label).Disabled(!a.shown).OnClick(func() {
+		defer redraw()
 		if a.win != nil {
 			a.win.ToggleFullScreen()
 		}
-	}
-}
-
-func (a *app) mediaPopover(c *ui.Context, anchor ui.Element, open *bool, width float32, content func()) {
-	p := colors(c.Theme())
-	_, screenHeight := c.Size()
-	animatedPopover(c, anchor, open, true, func(panel ui.Element) {
-		panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, 12, 0).Width(width).MaxHeight(max(220, min(560, screenHeight-50)))
-		panel.Label("播放器选项面板")
-		floatingPanel(panel, p)
-		ui.Column(c).Gap(3).Children(content)
 	})
 }
 
-func popupChoice(c *ui.Context, label, detail string, selected bool) ui.Element {
+func (a *app) mediaPopover(anchor ui.Element, open *bool, width float32, content func()) {
+	c := ui.Current()
 	p := colors(c.Theme())
-	b := ui.ButtonBase(c).Height(34).PaddingX(9).Gap(10).Radius(7).AlignItems(ui.Center).Label(label)
-	bg := ui.Transparent
-	if b.Hovered() || b.FocusVisible() {
-		bg = p.hover
+	_, screenHeight := viewSize(c)
+	sig := model(open)
+	ui.Watch(sig.Get, func(show, prev bool) {
+		if prev && !show {
+			if a.monitorVolumeRoom != "" {
+				a.monitorVolumeRoom = ""
+			}
+			a.revealControls()
+			a.refreshUI()
+		}
+	})
+	popoverSignal(anchor, sig, true, func(panel ui.Element) {
+		panel.Style(style.Width(width), style.MaxHeight(max(220, min(560, screenHeight-50))))
+		panel.Label("播放器选项面板")
+		floatingPanel(panel, p)
+		ui.Column().Style(style.Gap(3)).Children(content)
+	})
+}
+
+func popupChoice(label, detail string, selected bool) ui.Element {
+	c := ui.Current()
+	p := colors(c.Theme())
+	b := ui.ButtonBase().Style(style.Height(34), style.Padding(0, 9, 0, 9), style.Gap(10), style.Radius(7), style.Align(style.Center)).Label(label)
+	buttonFeedback(b, p)
+	if selected {
+		b.Style(style.Background(p.selected))
 	}
-	if b.Pressed() || selected {
-		bg = p.selected
-	}
-	b.Background(b.AnimateColor("choice-background", bg, ui.Animation{Duration: 100 * time.Millisecond}))
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(p.text).Grow(1).MinWidth(0).SingleLine()
+		ui.Text(label).Style(style.FontSize(12), style.TextColor(p.text), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 		if detail != "" {
-			ui.Text(c, detail).FontSize(9.5).TextColor(p.muted)
+			ui.Text(detail).Style(style.FontSize(9.5), style.TextColor(p.muted))
 		}
 		if selected {
-			ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.accent)
+			ui.Icon(iconCheck).Style(style.Width(13), style.Height(13), style.TextColor(p.accent))
 		} else {
-			ui.Box(c).Size(13, 13)
+			ui.Box().Style(style.Width(13), style.Height(13))
 		}
 	})
 	return b
 }
 
-func (a *app) qualitySelector(c *ui.Context) {
+func (a *app) qualitySelector() {
+	c := ui.Current()
 	label := a.qualityLabel
 	if label == "" {
 		label = "清晰度"
 	}
-	anchor := a.mediaTextButton(c.Key("quality"), label, "切换清晰度")
+	anchor := a.mediaTextButton(label, "切换清晰度")
 	anchor.Disabled(a.stream == nil || a.busy)
-	if anchor.Clicked() {
+	anchor.OnClick(func() {
+		defer redraw()
 		a.qualityOpen = !a.qualityOpen
 		a.sourceOpen = false
-	}
-	a.mediaPopover(c, anchor, &a.qualityOpen, 202, func() {
+	})
+	a.mediaPopover(anchor, &a.qualityOpen, 202, func() {
 		p := colors(c.Theme())
-		ui.Text(c, "清晰度").FontSize(11).FontWeight(600).TextColor(p.muted).Padding(8, 9)
+		ui.Text("清晰度").Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.muted), style.Padding(8, 9))
 		if a.stream == nil {
 			return
 		}
-		ui.Scroll(c).MaxHeight(340).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
+		ui.ScrollView().Style(style.MaxHeight(340)).Children(func() {
+			ui.Column().Style(style.Gap(2)).Children(func() {
 				for _, q := range a.stream.Qualities {
-					if popupChoice(c.Key(q.ID), q.Name, "", q.ID == a.stream.QualityID).Clicked() {
+					popupChoice(q.Name, "", q.ID == a.stream.QualityID).OnClick(func() {
+						defer redraw()
 						a.qualityOpen = false
 						a.resolveRoom(a.stream.Room.Platform, a.stream.Room.ID, q.ID, roomOpenOptions{rememberQuality: true}, a.stream.SourceID)
-					}
+					})
 				}
 			})
 		})
 		if a.stream.Room.Platform == platforms.Douyu && !strings.HasPrefix(a.accountStatus[platforms.Douyu], "已保存") {
-			ui.Text(c, "部分高码率档位由平台按账号权限提供；未登录斗鱼时可能自动降档。").FontSize(10.5).TextColor(p.muted).MaxLines(3).Padding(8, 9)
+			ui.Text("部分高码率档位由平台按账号权限提供；未登录斗鱼时可能自动降档。").Style(style.FontSize(10.5), style.TextColor(p.muted), style.MaxLines(3), style.Padding(8, 9))
 		}
 	})
 }
 
-func (a *app) sourceSelector(c *ui.Context) {
+func (a *app) sourceSelector() {
+	c := ui.Current()
 	label := "线路"
 	if a.stream != nil {
 		for _, s := range a.stream.Sources {
@@ -751,25 +809,27 @@ func (a *app) sourceSelector(c *ui.Context) {
 			}
 		}
 	}
-	anchor := a.mediaTextButton(c.Key("source"), label, "切换播放线路")
+	anchor := a.mediaTextButton(label, "切换播放线路")
 	anchor.Disabled(a.stream == nil || a.busy)
-	if anchor.Clicked() {
+	anchor.OnClick(func() {
+		defer redraw()
 		a.sourceOpen = !a.sourceOpen
 		a.qualityOpen = false
-	}
-	a.mediaPopover(c, anchor, &a.sourceOpen, 224, func() {
+	})
+	a.mediaPopover(anchor, &a.sourceOpen, 224, func() {
 		p := colors(c.Theme())
-		ui.Text(c, "播放线路").FontSize(11).FontWeight(600).TextColor(p.muted).Padding(8, 9)
+		ui.Text("播放线路").Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.muted), style.Padding(8, 9))
 		if a.stream == nil {
 			return
 		}
-		ui.Scroll(c).MaxHeight(280).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
+		ui.ScrollView().Style(style.MaxHeight(280)).Children(func() {
+			ui.Column().Style(style.Gap(2)).Children(func() {
 				for _, s := range a.stream.Sources {
-					if popupChoice(c.Key(s.ID), s.Name, strings.ToUpper(s.Format), s.ID == a.stream.SourceID).Clicked() {
+					popupChoice(s.Name, strings.ToUpper(s.Format), s.ID == a.stream.SourceID).OnClick(func() {
+						defer redraw()
 						a.sourceOpen = false
 						a.changeSource(s.ID)
-					}
+					})
 				}
 			})
 		})

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
 	"live-mygo/internal/platforms"
@@ -43,15 +44,16 @@ type captionSprite struct {
 	style         captionStyle
 }
 
-func renderCaptionSprite(text string, w, h float32, color ui.Color, prefs library.Preferences) *ui.Bitmap {
+func renderCaptionSprite(text string, w, h float32, color s.Color, prefs library.Preferences) *ui.Bitmap {
 	const pad float32 = 4
-	img := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { paintCaption(p, r.X+pad, r.Y+pad, text, color, prefs) })
+	img := ui.Render(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) { paintCaption(p, r.X+pad, r.Y+pad, text, color, prefs) })
 	}, int(math.Ceil(float64(w+pad*2))), int(math.Ceil(float64(h+pad*2))), 2)
 	return ui.NewBitmap(img)
 }
-func (a *app) captionSprite(text string, w, h float32, color ui.Color, prefs library.Preferences) *captionSprite {
+func (a *app) captionSprite(text string, w, h float32, color s.Color, prefs library.Preferences) *captionSprite {
 	sprite := &captionSprite{width: float32(math.Ceil(float64(w + 8))), height: float32(math.Ceil(float64(h + 8))), style: spriteStyle(prefs)}
 	if a.ctx == nil {
 		sprite.bitmap.Store(renderCaptionSprite(text, w, h, color, prefs))
@@ -93,30 +95,30 @@ func videoContentRect(width, height, aspect float32, mode string) ui.Rect {
 func captionX(item flyingCaption, now time.Time, width, speed float32) float32 {
 	return width - float32(now.Sub(item.Started).Seconds())*160*(width/1280)*speed
 }
-func captionColor(value uint32, choice string) ui.Color {
+func captionColor(value uint32, choice string) s.Color {
 	switch choice {
 	case "白色":
-		return ui.Hex("#ffffff")
+		return s.Hex("#ffffff")
 	case "暖黄":
-		return ui.Hex("#ffe38a")
+		return s.Hex("#ffe38a")
 	case "浅蓝":
-		return ui.Hex("#a9d5ff")
+		return s.Hex("#a9d5ff")
 	case "粉色":
-		return ui.Hex("#ffbbd3")
+		return s.Hex("#ffbbd3")
 	}
 	if value == 0 {
 		value = 0xffffff
 	}
-	return ui.RGB(uint8(value>>16), uint8(value>>8), uint8(value))
+	return s.RGB(uint8(value>>16), uint8(value>>8), uint8(value))
 }
-func captionSpan(text string, prefs library.Preferences, color ui.Color) ui.Span {
-	return ui.Span{Text: text, Font: prefs.DanmakuFont, Size: float32(prefs.DanmakuSize), Weight: prefs.DanmakuWeight, Color: color}
+func captionSpan(text string, prefs library.Preferences, color s.Color) ui.Span {
+	return ui.Span{Text: text, Style: s.Of(s.Font(prefs.DanmakuFont), s.FontSize(float32(prefs.DanmakuSize)), s.FontWeight(s.Weight(prefs.DanmakuWeight)), s.TextColor(color))}
 }
-func paintCaption(p *ui.Painter, x, y float32, text string, color ui.Color, prefs library.Preferences) {
+func paintCaption(p *ui.Painter, x, y float32, text string, color s.Color, prefs library.Preferences) {
 	opacity := float32(prefs.DanmakuOpacity / 100)
 	stroke := float32(prefs.DanmakuStroke)
 	if stroke > 0 {
-		ink := ui.RGBA(8, 8, 12, .9*opacity)
+		ink := s.RGBA(8, 8, 12, .9*opacity)
 		outline := captionSpan(text, prefs, ink)
 		for _, offset := range [][2]float32{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-.7, -.7}, {.7, -.7}, {-.7, .7}, {.7, .7}} {
 			p.RichText(x+offset[0]*stroke, y+offset[1]*stroke, 0, outline)
@@ -126,7 +128,22 @@ func paintCaption(p *ui.Painter, x, y float32, text string, color ui.Color, pref
 }
 
 // 弹幕由 MyGo 的独立绘制层驱动，不再每帧更新 mpv 字幕或重绘直播画面。
-func (a *app) barrageView(c *ui.Context, width, height float32) {
+func (a *app) barrageView(width, height float32) {
+	if a.snap {
+		a.renderBarrage(width, height)
+		return
+	}
+	rev := ui.NewSignal(uint64(0))
+	a.captionRevision = rev
+	ui.OnCleanup(func() {
+		if a.captionRevision == rev {
+			a.captionRevision = nil
+		}
+	})
+	ui.DynamicOn(rev.Get, func(uint64) { a.renderBarrage(width, height) })
+}
+func (a *app) renderBarrage(width, height float32) {
+	c := ui.Current()
 	if a.library == nil || !a.barrageVisible() || !a.shown || a.minimized {
 		return
 	}
@@ -145,7 +162,7 @@ func (a *app) barrageView(c *ui.Context, width, height float32) {
 	for _, item := range a.captions {
 		if captionX(item, now, area.W, speed)+item.Width >= 0 {
 			if item.Sprite == nil || item.Sprite.style != spriteStyle(prefs) {
-				item.Width, item.Height = c.MeasureText(0, captionSpan(item.Text, prefs, ui.Hex("#ffffff")))
+				item.Width, item.Height = spanSize(captionSpan(item.Text, prefs, s.Hex("#ffffff")))
 				if item.NextSprite != nil && item.NextSprite.style == spriteStyle(prefs) && item.NextSprite.bitmap.Load() != nil {
 					item.Sprite, item.NextSprite = item.NextSprite, nil
 				} else if a.preferencesDeadline.IsZero() && (item.NextSprite == nil || item.NextSprite.style != spriteStyle(prefs)) {
@@ -158,7 +175,7 @@ func (a *app) barrageView(c *ui.Context, width, height float32) {
 	}
 	a.captions = active
 	top, bottom, gap := float32(prefs.DanmakuTop), float32(prefs.DanmakuBottom), float32(prefs.DanmakuGap)
-	_, lineHeight := c.MeasureText(0, captionSpan("字Ag", prefs, ui.Hex("#ffffff")))
+	_, lineHeight := spanSize(captionSpan("字Ag", prefs, s.Hex("#ffffff")))
 	lanes := max(1, min(max(1, prefs.DanmakuLines), int((area.H*float32(prefs.DanmakuArea)-top-bottom)/(lineHeight+gap))))
 	for _, msg := range a.pendingCaptions {
 		if len(a.captions) >= 64 {
@@ -181,7 +198,7 @@ func (a *app) barrageView(c *ui.Context, width, height float32) {
 				continue
 			}
 		}
-		w, h := c.MeasureText(0, captionSpan(text, prefs, ui.Hex("#ffffff")))
+		w, h := spanSize(captionSpan(text, prefs, s.Hex("#ffffff")))
 		lane := -1
 		for i := 0; i < lanes; i++ {
 			free := true
@@ -205,7 +222,7 @@ func (a *app) barrageView(c *ui.Context, width, height float32) {
 	if len(items) == 0 {
 		return
 	}
-	ui.Box(c.Key("native-danmaku")).Absolute().Left(area.X).Top(area.Y).Width(area.W).Height(area.H).Clip().Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Box().Key("native-danmaku").Style(s.Position(s.Absolute), s.Left(area.X), s.Top(area.Y), s.Width(area.W), s.Height(area.H), s.Overflow(s.Clip)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
 		moving := false
 		for _, item := range items {
 			x := captionX(item, p.Now(), r.W, speed)
@@ -224,7 +241,7 @@ func (a *app) barrageView(c *ui.Context, width, height float32) {
 			if sprite != nil && sprite.style == spriteStyle(prefs) && sprite.bitmap.Load() != nil {
 				p.Image(sprite.bitmap.Load(), ui.Rect{X: r.X + x - 4, Y: r.Y + y - 4, W: sprite.width, H: sprite.height}, ui.Contain)
 			} else {
-				p.Transform(ui.Translation(x, y), 0, 0, func() { paintCaption(p, r.X, r.Y, item.Text, captionColor(item.Color, prefs.DanmakuColor), prefs) })
+				p.Transform(ui.Translation(x, y).Around(0, 0), func() { paintCaption(p, r.X, r.Y, item.Text, captionColor(item.Color, prefs.DanmakuColor), prefs) })
 			}
 		}
 		if moving {

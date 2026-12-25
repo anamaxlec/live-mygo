@@ -32,18 +32,26 @@ func captureFilename(title, extension string, now time.Time) string {
 }
 
 func (a *app) captureMenu(m *ui.Menu) {
-	if m.Item("保存当前画面").Disabled(!a.shown || a.audioOnly() || a.captureBusy).Chosen() {
+	m.Item("保存当前画面").Disabled(!a.shown || a.audioOnly() || a.captureBusy).OnClick(func() {
+		defer redraw()
 		a.saveCapture(false)
-	}
+	})
 	if a.recordingPath != "" {
-		if m.Item("停止录制").Chosen() {
+		m.Item("停止录制").OnClick(func() {
+			defer redraw()
 			a.stopRecording()
-		}
-	} else if m.Item("录制 30 秒片段").Disabled(!a.shown || a.stats.Paused || a.captureBusy).Chosen() {
-		a.saveCapture(true)
+		})
+	} else {
+		m.Item("录制 30 秒片段").Disabled(!a.shown || a.stats.Paused || a.captureBusy).OnClick(func() {
+			defer redraw()
+			a.saveCapture(true)
+		})
 	}
-	if a.lastCapturePath != "" && m.Item("在文件夹中显示上次保存").Chosen() {
-		mygo.Shell.ShowItemInFolder(a.lastCapturePath)
+	if a.lastCapturePath != "" {
+		m.Item("在文件夹中显示上次保存").OnClick(func() {
+			defer redraw()
+			mygo.Shell.ShowItemInFolder(a.lastCapturePath)
+		})
 	}
 }
 
@@ -60,6 +68,7 @@ func (a *app) saveCapture(record bool) {
 	go func() {
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: a.win, Title: label, DefaultPath: captureFilename(title, extension, time.Now()), Filters: []mygo.FileFilter{{Name: filter, Extensions: []string{strings.TrimPrefix(extension, ".")}}}})
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.closing {
 				return
 			}
@@ -103,6 +112,7 @@ func (a *app) saveCapture(record bool) {
 				deadline := a.recordingUntil
 				a.recordingTimer = time.AfterFunc(30*time.Second, func() {
 					a.win.Update(func() {
+						defer a.refreshUI()
 						if !a.closing && a.recordingPath == path && a.recordingUntil.Equal(deadline) {
 							a.stopRecording()
 						}

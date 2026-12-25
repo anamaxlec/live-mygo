@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
 	"live-mygo/internal/platforms"
@@ -50,6 +51,7 @@ func (a *app) armNotifications() {
 	}
 	a.notificationTimer = time.AfterFunc(2*time.Minute, func() {
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.closing {
 				return
 			}
@@ -84,6 +86,7 @@ func (a *app) notifyLiveRooms(fresh map[string]platforms.Room, now time.Time) {
 	room := started[0]
 	n.OnClick(func() {
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if !a.closing {
 				a.win.Focus()
 				a.playRoom(room)
@@ -93,6 +96,7 @@ func (a *app) notifyLiveRooms(fresh map[string]platforms.Room, now time.Time) {
 	go func() {
 		if err := n.Show(); err != nil {
 			a.win.Update(func() {
+				defer a.refreshUI()
 				if !a.closing {
 					a.toast = "开播通知暂不可用，请检查系统通知设置"
 				}
@@ -147,47 +151,50 @@ func (a *app) saveFavoriteDetails(room platforms.Room, details library.FavoriteD
 	return nil
 }
 
-func (a *app) notificationSettings(c *ui.Context) {
+func (a *app) notificationSettings() {
+	c := ui.Current()
 	prefs := a.library.Preferences
-	settingsGroup(c, "开播提醒", func() {
-		preferenceSwitch(c, true, "开播提醒", prefs.NotifyEnabled, func(value bool) { next := a.library.Preferences; next.NotifyEnabled = value; a.savePreferences(next) })
+	settingsGroup("开播提醒", func() {
+		preferenceSwitch(true, "开播提醒", prefs.NotifyEnabled, func(value bool) { next := a.library.Preferences; next.NotifyEnabled = value; a.savePreferences(next) })
 		if !prefs.NotifyEnabled {
 			return
 		}
-		settingsDivider(c)
-		preferenceSwitch(c, true, "免打扰", prefs.NotifyQuiet, func(value bool) { next := a.library.Preferences; next.NotifyQuiet = value; a.savePreferences(next) })
-		settingsDivider(c)
-		settingsRow(c, "允许通知时段", func() {
+		settingsDivider()
+		preferenceSwitch(true, "免打扰", prefs.NotifyQuiet, func(value bool) { next := a.library.Preferences; next.NotifyQuiet = value; a.savePreferences(next) })
+		settingsDivider()
+		settingsRow("允许通知时段", func() {
 			hours := make([]string, 24)
 			for i := range hours {
 				hours[i] = fmt.Sprintf("%02d:00", i)
 			}
 			start, end := hours[max(0, min(23, prefs.NotifyStartHour))], hours[max(0, min(23, prefs.NotifyEndHour))]
-			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-				changed := ui.Select(c, &start, hours).Width(76).Height(settingsControlHeight).FontSize(12).Label("通知开始时间").Changed()
-				ui.Text(c, "至").FontSize(11).Width(12).TextAlign(ui.Center)
-				changed = ui.Select(c, &end, hours).Width(76).Height(settingsControlHeight).FontSize(12).Label("通知结束时间").Changed() || changed
-				if changed {
+			ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
+				change := func() {
 					next := a.library.Preferences
 					next.NotifyStartHour, _ = strconv.Atoi(start[:2])
 					next.NotifyEndHour, _ = strconv.Atoi(end[:2])
 					a.savePreferences(next)
 				}
+				selectValue(&start, hours).Style(s.Width(76), s.Height(settingsControlHeight), s.FontSize(12)).Label("通知开始时间").OnChange(func() { change(); redraw() })
+				ui.Text("至").Style(s.FontSize(11), s.Width(12), s.TextAlign(s.Center))
+				selectValue(&end, hours).Style(s.Width(76), s.Height(settingsControlHeight), s.FontSize(12)).Label("通知结束时间").OnChange(func() { change(); redraw() })
+
 			})
 		})
-		settingsDivider(c)
-		settingsRow(c, "通知间隔", func() {
+		settingsDivider()
+		settingsRow("通知间隔", func() {
 			interval := prefs.NotifyInterval
 			if interval < 5 {
 				interval = 10
 			}
 			label := fmt.Sprintf("%d 分钟", interval)
-			if ui.Select(c, &label, []string{"5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟"}).Width(settingsControlWidth).Height(settingsControlHeight).FontSize(12).Label("开播通知最短间隔").Changed() {
+			selectValue(&label, []string{"5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟"}).Style(s.Width(settingsControlWidth), s.Height(settingsControlHeight), s.FontSize(12)).Label("开播通知最短间隔").OnChange(func() {
+				defer redraw()
 				next := a.library.Preferences
 				next.NotifyInterval, _ = strconv.Atoi(strings.TrimSuffix(label, " 分钟"))
 				a.savePreferences(next)
-			}
+			})
 		})
-		ui.Text(c, "在关注的编辑菜单里订阅。开始与结束时间相同表示全天。").FontSize(11).TextColor(colors(c.Theme()).muted).MaxLines(2).Padding(0, 15, 12, 15)
+		ui.Text("在关注的编辑菜单里订阅。开始与结束时间相同表示全天。").Style(s.FontSize(11), s.TextColor(colors(c.Theme()).muted), s.MaxLines(2), s.Padding(0, 15, 12, 15))
 	})
 }

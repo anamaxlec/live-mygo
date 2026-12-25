@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
 	"live-mygo/internal/platforms"
@@ -23,9 +24,9 @@ func TestSearchResultsExposeBackButton(t *testing.T) {
 		focusMode: true, navMeasured: true, navWidth: 0,
 		covers: map[string]coverThumbnail{}, coverLoading: map[string]bool{},
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			ui.Box(c.Key("content")).Grow(1).MinWidth(0).Children(func() { a.browseView(c) })
+	tester := ui.NewTester(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+			ui.Box().Key("content").Style(style.Grow(1), style.MinWidth(0)).Children(func() { a.browseView() })
 		})
 	}, 1180, 800)
 	if _, ok := tester.Find("返回"); !ok {
@@ -51,12 +52,12 @@ func TestBrowsePagesShareOneLeftEdgeWhileSidebarMoves(t *testing.T) {
 				focusMode: navWidth == 0, navMeasured: true, navWidth: navWidth,
 				covers: map[string]coverThumbnail{}, coverLoading: map[string]bool{},
 			}
-			tester := ui.NewTester(func(c *ui.Context) {
-				ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			tester := ui.NewTester(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
 					if navWidth > 0 {
-						ui.Box(c.Key("nav")).Width(navWidth).Shrink(0).FillHeight()
+						ui.Box().Key("nav").Style(style.Width(navWidth), style.NoShrink(true), style.Height(style.Fill))
 					}
-					ui.Box(c.Key("content")).Grow(1).MinWidth(0).Children(func() { a.browseView(c) })
+					ui.Box().Key("content").Style(style.Grow(1), style.MinWidth(0)).Children(func() { a.browseView() })
 				})
 			}, 1180, 800)
 			inset := contentInset
@@ -138,18 +139,18 @@ func TestBrowseCardsKeepColumnsThroughSidebarAnimation(t *testing.T) {
 				for i := 0; i < 9; i++ {
 					rooms = append(rooms, platforms.Room{Platform: platforms.Bilibili, ID: fmt.Sprint(i), Title: fmt.Sprint(i), Anchor: "主播"})
 				}
-				tester := ui.NewTester(func(c *ui.Context) {
-					ui.Row(c).Fill().Children(func() {
-						ui.Box(c).Width(nav).Shrink(0)
-						ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+				tester := ui.NewTester(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+						ui.Box().Style(style.Width(nav), style.NoShrink(true))
+						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 							if discovery {
-								a.discoveryView(c, rooms)
+								a.discoveryView(rooms)
 							} else {
-								a.roomGrid(c, rooms, false, false)
+								a.roomGrid(rooms, false, false)
 							}
 						})
 					})
-				}, width, 900)
+				}, float32(width), 900)
 				first, _ := tester.Find("播放 主播 0")
 				count := 0
 				for i := range rooms {
@@ -173,12 +174,12 @@ func TestLiveCardsKeepTitleBelowWidescreenCover(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			s, _ := library.Load(filepath.Join(t.TempDir(), "library.json"))
 			a := &app{page: "bilibili", library: s, covers: map[string]coverThumbnail{}, coverLoading: map[string]bool{}}
-			tester := ui.NewTester(func(c *ui.Context) {
-				ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-					ui.Box(c).Width(sidebarWidth)
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() { a.roomGrid(c, rooms, false, false) })
+			tester := ui.NewTester(a.component(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+					ui.Box().Style(style.Width(sidebarWidth))
+					ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() { a.roomGrid(rooms, false, false) })
 				})
-			}, width, 700)
+			}), float32(width), 700)
 			var previous ui.Rect
 			for i, r := range rooms[:2] {
 				button, ok := tester.Find("播放 " + r.Anchor + " " + r.Title)

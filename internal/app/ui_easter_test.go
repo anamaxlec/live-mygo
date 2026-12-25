@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
 	"live-mygo/internal/platforms"
@@ -73,12 +74,10 @@ func TestRaceRoutesReceiveClicksUnderConnectionOverlay(t *testing.T) {
 		a.stream = &platforms.Stream{Room: a.targetRoom, SourceID: "1", Sources: []platforms.Source{{ID: "1", Name: "线路 1"}, {ID: "2", Name: "线路 2"}}}
 		a.busy, a.status = busy, "频道信号连接失败，请更换线路"
 		chosen := ""
-		tester := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Children(func() {
-				if id := raceSourceList(c, a.stream, busy); id != "" {
-					chosen = id
-				}
-				a.connectionOverlay(c, 1)
+		tester := ui.NewTester(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				raceSourceList(a.stream, busy, func(id string) { chosen = id })
+				a.connectionOverlay(1)
 			})
 		}, 286, 700)
 		if err := tester.Click("切换赛事线路 线路 2"); err != nil {

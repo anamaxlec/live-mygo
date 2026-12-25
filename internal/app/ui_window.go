@@ -161,6 +161,7 @@ func (a *app) windowResized() {
 	a.resizeDeadline = time.Now().Add(160 * time.Millisecond)
 	a.aspectTimer = time.AfterFunc(160*time.Millisecond, func() {
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if !a.closing && !time.Now().Before(a.resizeDeadline) {
 				a.fitWindowToVideo(false)
 			}

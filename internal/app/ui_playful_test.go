@@ -7,20 +7,22 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestNavigationSelectionCanReverseAndDoesNotMoveHitTargets(t *testing.T) {
-	selected := 0
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Hex("#ffffff"))
-		ui.Column(c).Width(220).Padding(20).Gap(3).Children(func() {
+	selected := ui.NewSignal(0)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Hex("#ffffff")))
+		ui.Column().Style(s.Width(220), s.Padding(20), s.Gap(3)).Children(func() {
 			for i, label := range []string{"第一项", "第二项", "第三项"} {
-				b := ui.ButtonBase(c.Key(i)).Height(35).FillWidth().Label(label)
-				b.Children(func() { navigationSelection(c, "test", selected == i, colors(c.Theme())) })
-				if b.Clicked() {
-					selected = i
-				}
+				b := ui.ButtonBase().Key(i).Style(s.Height(35), s.Width(s.Fill)).Label(label)
+				b.Children(func() { ui.Dynamic(func() { navigationSelection("test", selected.Get() == i, colors(c.Theme())) }) })
+				b.OnClick(func() {
+					selected.Set(i)
+				})
 			}
 		})
 	}, 300, 240)
@@ -42,41 +44,44 @@ func TestNavigationSelectionCanReverseAndDoesNotMoveHitTargets(t *testing.T) {
 	if err := tester.Click("第三项"); err != nil {
 		t.Fatal(err)
 	}
-	tester.Move(280, 200)
+	tester.MoveTo(ui.Point{X: 280, Y: 200})
 	tester.Advance(70 * time.Millisecond)
 	tester.Frame()
 	before := centroid()
 	if before <= float64(first.Y+first.H/2) || before >= float64(third.Y+third.H/2) {
 		t.Fatal("选中底色没有经过条目之间", before)
 	}
-	selected = 0
+	selected.Set(0)
 	tester.Frame()
 	if after := centroid(); math.Abs(after-before) > .6 {
 		t.Fatalf("快速反向时选中底色跳跃：%.2f -> %.2f", before, after)
 	}
-	if err := tester.Click("第二项"); err != nil || selected != 1 {
-		t.Fatal("移动底色影响了固定的点击目标", err, selected)
+	if err := tester.Click("第二项"); err != nil || selected.Peek() != 1 {
+		t.Fatal("移动底色影响了固定的点击目标", err, selected.Peek())
 	}
-	tester.Move(280, 200)
+	tester.MoveTo(ui.Point{X: 280, Y: 200})
 	tester.Advance(time.Second)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("导航已经落定，仍在请求动画帧")
 	}
 }
 
 func TestFavoriteReactionDoesNotReplayOnLoadAndSurvivesRepeatedClicks(t *testing.T) {
 	selected := true
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Center().Background(ui.Hex("#ffffff"))
+	a := &app{}
+	tester := ui.NewTester(a.component(func() {
+		c := ui.Current()
+		c.Root().Style(s.Align(s.Center), s.Justify(s.Center), s.Background(s.Hex("#ffffff")))
 		icon := iconHeart
 		if selected {
 			icon = iconHeartFilled
 		}
-		if iconButton(c.Key("follow"), icon, "关注按钮").Clicked() {
+		iconButton(icon, "关注按钮").OnClick(func() {
 			selected = !selected
-		}
-	}, 160, 120)
-	if tester.FramePending() {
+			redraw()
+		})
+	}), 160, 120)
+	if tester.FrameRequested() {
 		t.Fatal("读取已有关注时不应该播放庆祝动画")
 	}
 	button, _ := tester.Find("关注按钮")
@@ -92,18 +97,19 @@ func TestFavoriteReactionDoesNotReplayOnLoadAndSurvivesRepeatedClicks(t *testing
 	if !selected {
 		t.Fatal("快速连点丢失了关注状态")
 	}
-	tester.Move(0, 0)
+	tester.MoveTo(ui.Point{X: 0, Y: 0})
 	tester.Advance(time.Second)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("关注反馈结束后仍在请求动画帧")
 	}
 }
 
 func TestMascotSettlesAndReducedMotionKeepsItStill(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Center().Background(ui.Hex("#ffffff"))
-			playfulMascot(c)
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Align(s.Center), s.Justify(s.Center), s.Background(s.Hex("#ffffff")))
+			playfulMascot()
 		}, 180, 160)
 		tester.SetPreferences(ui.Preferences{ReduceMotion: reduced, TextScale: 1})
 		tester.Advance(time.Second)
@@ -123,16 +129,16 @@ func TestMascotSettlesAndReducedMotionKeepsItStill(t *testing.T) {
 		if err := tester.Click("和高松灯打个招呼"); err != nil {
 			t.Fatal(err)
 		}
-		tester.Move(0, 0)
+		tester.MoveTo(ui.Point{X: 0, Y: 0})
 		tester.Advance(210 * time.Millisecond)
 		if current, _ := tester.Find("和高松灯打个招呼"); current != bounds {
 			t.Fatal("角色动作移动了点击区域")
 		}
-		if reduced && tester.FramePending() {
+		if reduced && tester.FrameRequested() {
 			t.Fatal("减少动态效果开启后仍在蹦跳")
 		}
 		tester.Advance(time.Second)
-		if tester.FramePending() {
+		if tester.FrameRequested() {
 			t.Fatal("角色在没有操作时继续请求动画帧")
 		}
 	}

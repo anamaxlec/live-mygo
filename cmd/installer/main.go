@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,14 +17,15 @@ func main() {
 	}
 	arrow := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h36M30 3l9 9-9 9"/></svg>`))
 	for _, scale := range []float32{1, 2} {
-		img := ui.Render(func(c *ui.Context) {
-			c.Root().Background(ui.Hex("#FFFFFF"))
-			ui.Row(c).Absolute().Left(0).Right(0).Top(35).Height(32).Justify(ui.Center).Children(func() {
-				ui.Text(c, "Live MyGo").FontSize(23).FontWeight(600).TextColor(ui.Hex("#292929"))
+		img := ui.Render(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(s.Hex("#FFFFFF")))
+			ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(35), s.Height(32), s.Justify(s.Center)).Children(func() {
+				ui.Text("Live MyGo").Style(s.FontSize(23), s.FontWeight(600), s.TextColor(s.Hex("#292929")))
 			})
-			ui.Icon(c, arrow).Absolute().Left(298).Top(178).Size(44, 24).TextColor(ui.Hex("#B0B0B0"))
-			ui.Row(c).Absolute().Left(0).Right(0).Top(310).Height(24).Justify(ui.Center).Children(func() {
-				ui.Text(c, "拖入 Applications").FontSize(13).TextColor(ui.Hex("#808080"))
+			ui.Icon(arrow).Style(s.Position(s.Absolute), s.Left(298), s.Top(178), s.Width(44), s.Height(24), s.TextColor(s.Hex("#B0B0B0")))
+			ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(310), s.Height(24), s.Justify(s.Center)).Children(func() {
+				ui.Text("拖入 Applications").Style(s.FontSize(13), s.TextColor(s.Hex("#808080")))
 			})
 		}, 640, 380, scale)
 		name := "background.png"

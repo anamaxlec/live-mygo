@@ -14,14 +14,14 @@ import (
 
 var liveLinkDropOptions = transfer.DropOptions{Formats: []transfer.Format{transfer.URIList, transfer.Text}}
 
-func (a *app) acceptLiveLinkDrop(c *ui.Context) {
+func (a *app) acceptLiveLinkDrop() {
+	c := ui.Current()
 	if a.closing {
 		return
 	}
-	room, ok := a.readLiveLinkDrop(c.Root())
-	if !ok {
-		return
-	}
+	a.watchLinkDrop(c.Root(), a.openDroppedRoom)
+}
+func (a *app) openDroppedRoom(room platforms.Room) {
 	if a.page == "monitor" {
 		a.closeQuickSearch()
 		a.addMonitorRoom(room)
@@ -40,19 +40,17 @@ func (a *app) acceptLiveLinkDrop(c *ui.Context) {
 	a.playRoom(room)
 }
 
-func (a *app) readLiveLinkDrop(target ui.Element) (platforms.Room, bool) {
-	drop, ok := ui.DropData(target, liveLinkDropOptions)
-	if !ok {
-		return platforms.Room{}, false
-	}
-	room, ok := droppedLiveRoom(drop.Data)
-	if !ok || room.Platform == platforms.FLive && !a.raceMenuUnlocked() {
-		a.toast = "请拖入已支持平台的直播间链接"
-		return platforms.Room{}, false
-	}
-	return room, true
+func (a *app) watchLinkDrop(el ui.Element, open func(platforms.Room)) {
+	el.OnDataDrop(liveLinkDropOptions, func(drop transfer.Drop) {
+		defer redraw()
+		room, ok := droppedLiveRoom(drop.Data)
+		if !ok || room.Platform == platforms.FLive && !a.raceMenuUnlocked() {
+			a.toast = "请拖入已支持平台的直播间链接"
+			return
+		}
+		open(room)
+	})
 }
-
 func droppedLiveRoom(data transfer.Data) (platforms.Room, bool) {
 	urls, _ := data.URLs()
 	for _, link := range urls {

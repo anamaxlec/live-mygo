@@ -6,20 +6,22 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 )
 
 func TestPopoverFadesInOutAndCanReverseWithoutJump(t *testing.T) {
-	open := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Hex("#ffffff"))
-		anchor := ui.Button(c, "锚点").Width(80).Height(30)
-		animatedPopover(c, anchor, &open, false, func(panel ui.Element) {
-			panel.Width(180).Height(100).Background(ui.Hex("#000000")).Label("测试浮层")
+	open := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Hex("#ffffff")))
+		anchor := ui.Button("锚点").Style(s.Width(80), s.Height(30))
+		popoverSignal(anchor, open, false, func(panel ui.Element) {
+			panel.Style(s.Width(180), s.Height(100), s.Background(s.Hex("#000000"))).Label("测试浮层")
 		})
 	}, 400, 300)
-	open = true
+	open.Set(true)
 	tester.Frame()
 	tester.Advance(80 * time.Millisecond)
 	r, ok := tester.Find("测试浮层")
@@ -35,7 +37,7 @@ func TestPopoverFadesInOutAndCanReverseWithoutJump(t *testing.T) {
 	if tester.Image().RGBAAt(x, y).R != 0 {
 		t.Fatal("浮层没有完成淡入")
 	}
-	open = false
+	open.Set(false)
 	tester.Frame()
 	tester.Advance(60 * time.Millisecond)
 	// Advance 的最后一帧可能早于时钟终点；在同一时刻比较反向前后。
@@ -44,16 +46,16 @@ func TestPopoverFadesInOutAndCanReverseWithoutJump(t *testing.T) {
 	if fading == 0 || fading == 255 {
 		t.Fatal("关闭没有保留中间帧", fading)
 	}
-	open = true
+	open.Set(true)
 	tester.Frame()
 	if now := tester.Image().RGBAAt(x, y).R; now != fading {
 		t.Fatalf("反向打断时透明度跳变：%d -> %d", fading, now)
 	}
 	tester.Advance(200 * time.Millisecond)
-	open = false
+	open.Set(false)
 	tester.Frame()
 	tester.Advance(250 * time.Millisecond)
-	if _, ok := tester.Find("测试浮层"); ok || tester.FramePending() {
+	if _, ok := tester.Find("测试浮层"); ok || tester.FrameRequested() {
 		t.Fatal("浮层退出后仍占位或仍要求动画帧")
 	}
 }
@@ -64,7 +66,7 @@ func TestQuickSearchAnimatesAndReleasesFocusAfterExit(t *testing.T) {
 	a.targetRoom = platforms.Room{Platform: platforms.Bilibili, ID: "6"}
 	a.stream = &platforms.Stream{Room: a.targetRoom}
 	a.stats.Paused = true
-	tester := ui.NewTester(func(c *ui.Context) { a.view(c); c.Root().Background(ui.Hex("#000000")) }, 1180, 780)
+	tester := ui.NewTester(func() { c := ui.Current(); a.view(); c.Root().Style(s.Background(s.Hex("#000000"))) }, 1180, 780)
 	tester.Click("直播画面，双击切换全屏")
 	tester.Key(ui.Cmd, ui.KeyL)
 	tester.Advance(80 * time.Millisecond)
@@ -73,7 +75,8 @@ func TestQuickSearchAnimatesAndReleasesFocusAfterExit(t *testing.T) {
 	}
 	tester.Advance(200 * time.Millisecond)
 	r, _ := tester.Find("快捷搜索直播")
-	x, y := int(r.X+r.W-20), int(r.Y+r.H-8)
+	x, y := int(r.X+r.W/2), int(r.Y+14)
+
 	tester.Type("当前草稿")
 	tester.Key(0, ui.KeyEscape)
 	tester.Advance(60 * time.Millisecond)
@@ -102,6 +105,7 @@ func TestConnectionInformationOnlyAppearsInsidePanel(t *testing.T) {
 	a.shown = true
 	a.chatRoomKey = roomKey(a.targetRoom)
 	a.chatStatus = "弹幕连接失败"
+	a.refreshUI()
 	tester.Frame()
 	if _, ok := tester.Find("连接弹幕：弹幕连接失败"); !ok {
 		t.Fatal("视频已播放后，弹幕连接失败没有留在面板中")
@@ -110,6 +114,7 @@ func TestConnectionInformationOnlyAppearsInsidePanel(t *testing.T) {
 		t.Fatal("弹幕连接失败缺少面板内重试")
 	}
 	a.chatStatus = "已连接"
+	a.refreshUI()
 	tester.Frame()
 	tester.Advance(250 * time.Millisecond)
 	if _, ok := tester.Find("直播间连接状态"); ok {
@@ -118,15 +123,17 @@ func TestConnectionInformationOnlyAppearsInsidePanel(t *testing.T) {
 }
 
 func TestReducedMotionDoesNotKeepClosingPopover(t *testing.T) {
-	open := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		anchor := ui.Button(c, "锚点")
-		animatedPopover(c, anchor, &open, false, func(panel ui.Element) { panel.Size(100, 60).Label("测试浮层") })
+	open := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		anchor := ui.Button("锚点")
+		popoverSignal(anchor, open, false, func(panel ui.Element) {
+			panel.Style(s.Width(100), s.Height(60)).Label("测试浮层")
+		})
 	}, 300, 240)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	open = true
+	open.Set(true)
 	tester.Frame()
-	open = false
+	open.Set(false)
 	tester.Frame()
 	if _, ok := tester.Find("测试浮层"); ok {
 		t.Fatal("减少动态效果设置仍等待浮层移动")

@@ -3,27 +3,28 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 	"strings"
-	"time"
 )
 
 type connectionStep struct{ title, detail, state string }
 
-func (a *app) connectionOverlay(c *ui.Context, opacity float32) {
+func (a *app) connectionOverlay(opacity float32) {
 	if opacity <= .005 {
 		return
 	}
 	// 叠层的空白区域穿透点击，只有卡片本身接收操作。
-	ui.Box(c.Key("connection-layer")).Absolute().Left(10).Right(10).Top(10).Bottom(10).Justify(ui.End).PassThrough().Opacity(opacity).Children(func() {
-		a.connectionCard(c)
+	ui.Box().Key("connection-layer").Style(s.Position(s.Absolute), s.Left(10), s.Right(10), s.Top(10), s.Bottom(10), s.Justify(s.End), s.Opacity(opacity)).PassThrough(true).Children(func() {
+		a.connectionCard()
 	})
 }
 
-func (a *app) connectionCard(c *ui.Context) {
+func (a *app) connectionCard() {
+	c := ui.Current()
 	p := colors(c.Theme())
-	ui.Scroll(c).MaxHeightPercent(100).Radius(10).Background(p.bg).Border(1, p.line).Shadow(0, 4, 18, 0, ui.RGBA(0, 0, 0, .12)).Children(func() { a.connectionStatus(c) })
+	ui.ScrollView().Style(s.MaxHeight(s.Percent(100)), s.Radius(10), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.line), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 18, Spread: 0, Color: s.RGBA(0, 0, 0, .12)})).Children(func() { a.connectionStatus() })
 }
 
 func (a *app) connectionSteps() []connectionStep {
@@ -90,30 +91,31 @@ func roomOfflineStatus(message string) bool {
 	return strings.Contains(message, "未开播") || strings.Contains(message, "未直播")
 }
 
-func connectionRows(c *ui.Context, steps []connectionStep) {
+func connectionRows(steps []connectionStep) {
+	c := ui.Current()
 	p := colors(c.Theme())
-	ui.Row(c).FillWidth().Padding(9, 2).Radius(8).Background(p.soft).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(9, 2), s.Radius(8), s.Background(p.soft)).Children(func() {
 		for i, step := range steps {
-			ui.Column(c.Key(step.title)).Grow(1).Basis(0).MinWidth(0).Gap(5).AlignItems(ui.Center).Label(step.title + "：" + step.detail).Children(func() {
+			ui.Column().Key(step.title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(5), s.Align(s.Center)).Label(step.title + "：" + step.detail).Children(func() {
 				ink := p.faint
 				if step.state == "active" || step.state == "done" {
 					ink = p.accent
 				} else if step.state == "failed" {
 					ink = p.danger
 				}
-				ui.Box(c).Size(18, 18).Radius(9).Background(ink.Alpha(.09)).Center().Children(func() {
+				ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Background(ink.Alpha(.09)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					switch step.state {
 					case "active":
-						ui.Spinner(c).Size(11, 11)
+						ui.Spinner().Style(s.Width(11), s.Height(11))
 					case "done":
-						ui.Icon(c, iconCheck).Size(11, 11).TextColor(ink)
+						ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(ink))
 					case "failed":
-						ui.Icon(c, iconClose).Size(10, 10).TextColor(ink)
+						ui.Icon(iconClose).Style(s.Width(10), s.Height(10), s.TextColor(ink))
 					default:
-						ui.Text(c, string(rune('1'+i))).FontSize(9).FontWeight(600).TextColor(ink)
+						ui.Text(string(rune('1'+i))).Style(s.FontSize(9), s.FontWeight(600), s.TextColor(ink))
 					}
 				})
-				ui.Text(c, step.title).FontSize(10).FontWeight(500).TextColor(p.muted).SingleLine()
+				ui.Text(step.title).Style(s.FontSize(10), s.FontWeight(500), s.TextColor(p.muted), s.SingleLine(true))
 			})
 		}
 	})
@@ -140,95 +142,117 @@ func connectionSummary(steps []connectionStep) (title, detail string, failed boo
 	return "连接完成", "", false
 }
 
-func (a *app) connectionStatus(c *ui.Context) {
+func (a *app) connectionStatus() {
+	c := ui.Current()
 	p := colors(c.Theme())
 	steps := a.connectionSteps()
 	if a.shown && !a.waitingForVideo() && len(steps) > 2 && steps[2].state == "failed" {
-		a.compactChatFailure(c, steps[2])
+		a.compactChatFailure(steps[2])
 		return
 	}
 	title, detail, failed := connectionSummary(steps)
-	ui.Column(c.Key("room-connection")).FillWidth().Shrink(0).Padding(14).Gap(12).Label("直播间连接状态").Children(func() {
-		ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(28, 28).Radius(8).Background(p.soft).Center().Children(func() {
+	ui.Column().Key("room-connection").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(14), s.Gap(12)).Label("直播间连接状态").Children(func() {
+		ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(28), s.Height(28), s.Radius(8), s.Background(p.soft), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				if title == "连接完成" {
-					ui.Icon(c, iconCheck).Size(15, 15).TextColor(p.accent)
+					ui.Icon(iconCheck).Style(s.Width(15), s.Height(15), s.TextColor(p.accent))
 				} else if failed {
-					ui.Icon(c, iconTV).Size(16, 16).TextColor(p.muted)
+					ui.Icon(iconTV).Style(s.Width(16), s.Height(16), s.TextColor(p.muted))
 				} else {
-					ui.Spinner(c).Size(13, 13)
+					ui.Spinner().Style(s.Width(13), s.Height(13))
 				}
 			})
-			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.text).Grow(1).MinWidth(0).MaxLines(2)
+			ui.Text(title).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(p.text), s.Grow(1), s.MinWidth(0), s.MaxLines(2))
 		})
 		if detail != "" {
-			ui.Text(c, detail).FontSize(11).TextColor(p.muted).MaxLines(3)
+			ui.Text(detail).Style(s.FontSize(11), s.TextColor(p.muted), s.MaxLines(3))
 		}
-		connectionRows(c, steps)
+		connectionRows(steps)
 		if !a.connectionBusy() && !a.shown {
 			if a.reconnectAttempts >= 3 {
-				ui.Text(c, "自动恢复未成功，可以手动重试或切换播放内核。").FontSize(11).TextColor(p.muted).MaxLines(2)
+				ui.Text("自动恢复未成功，可以手动重试或切换播放内核。").Style(s.FontSize(11), s.TextColor(p.muted), s.MaxLines(2))
 			}
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				if a.targetRoom.ID != "" && ui.PrimaryButton(c, "重新连接").Label("重新连接").Grow(1).Basis(0).MinWidth(0).Padding(0).Height(30).Radius(7).FontSize(11.5).Clicked() {
-					a.reloadStream()
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				if a.targetRoom.ID != "" {
+					ui.PrimaryButton("重新连接").Label("重新连接").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0), s.Height(30), s.Radius(7), s.FontSize(11.5)).OnClick(func() {
+						defer redraw()
+						a.reloadStream()
+					})
 				}
-				back := ui.Button(c, "返回列表").Label("返回直播列表").Grow(1).Basis(0).MinWidth(0).Padding(0).Height(30).Radius(7).Border(0, ui.Transparent).FontSize(11.5).TextColor(p.muted)
-				if back.Clicked() && !a.snap {
-					a.backToBrowse(c)
-				}
+				back := ui.Button("返回列表").Label("返回直播列表").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0), s.Height(30), s.Radius(7), s.BorderWidth(0), s.BorderColor(s.Transparent), s.FontSize(11.5), s.TextColor(p.muted))
+				back.OnClick(func() {
+					defer redraw()
+					if !a.snap {
+						a.backToBrowse()
+					}
+				})
 			})
-			if a.reconnectAttempts >= 3 && ui.Button(c, "播放设置").FillWidth().Height(30).FontSize(11.5).Clicked() {
-				a.settingsWindow(settingsPlayback)
+			if a.reconnectAttempts >= 3 {
+				ui.Button("播放设置").Style(s.Width(s.Fill), s.Height(30), s.FontSize(11.5)).OnClick(func() {
+					defer redraw()
+					a.settingsWindow(settingsPlayback)
+				})
 			}
-			if a.reconnectAttempts >= 3 && ui.Button(c, "导出诊断").FillWidth().Height(30).FontSize(11.5).Disabled(a.diagnosticsExporting).Clicked() {
-				a.exportDiagnostics()
+			if a.reconnectAttempts >= 3 {
+				ui.Button("导出诊断").Style(s.Width(s.Fill), s.Height(30), s.FontSize(11.5)).Disabled(a.diagnosticsExporting).OnClick(func() {
+					defer redraw()
+					a.exportDiagnostics()
+				})
 			}
 		} else if a.shown && a.chatRoomKey == roomKey(a.targetRoom) && len(steps) > 2 && steps[2].state == "failed" {
-			if ui.PrimaryButton(c, "重新连接弹幕").FillWidth().Height(30).FontSize(11.5).Clicked() {
+			ui.PrimaryButton("重新连接弹幕").Style(s.Width(s.Fill), s.Height(30), s.FontSize(11.5)).OnClick(func() {
+				defer redraw()
 				a.startChat(true)
-			}
+			})
 		}
 		if a.targetRoom.Platform == "douyu" && a.library != nil && !a.library.Preferences.DouyuLegacyTLS && strings.Contains(a.chatStatus, "加密连接失败") {
-			if ui.Button(c, "斗鱼连接兼容设置").FontSize(11).Height(28).Margin(6, 0, 0, 0).Clicked() {
+			ui.Button("斗鱼连接兼容设置").Style(s.FontSize(11), s.Height(28), s.Margin(6, 0, 0, 0)).OnClick(func() {
+				defer redraw()
 				a.settingsWindow(settingsPlayback)
-			}
+			})
 		}
 	})
 }
 
-func (a *app) compactChatFailure(c *ui.Context, step connectionStep) {
+func (a *app) compactChatFailure(step connectionStep) {
+	c := ui.Current()
 	p := colors(c.Theme())
-	ui.Column(c.Key("compact-chat-failure")).FillWidth().Padding(10).Gap(7).Label("直播间连接状态").Children(func() {
-		b := ui.ButtonBase(c).FillWidth().Height(26).Gap(7).AlignItems(ui.Center).Label("展开弹幕连接详情")
+	ui.Column().Key("compact-chat-failure").Style(s.Width(s.Fill), s.Padding(10), s.Gap(7)).Label("直播间连接状态").Children(func() {
+		b := ui.ButtonBase().Style(s.Width(s.Fill), s.Height(26), s.Gap(7), s.Align(s.Center)).Label("展开弹幕连接详情")
 		b.Children(func() {
-			ui.Icon(c, iconChat).Size(14, 14).TextColor(p.muted)
-			ui.Text(c, "弹幕暂未连接").FontSize(12).FontWeight(500).TextColor(p.text).Grow(1)
+			ui.Icon(iconChat).Style(s.Width(14), s.Height(14), s.TextColor(p.muted))
+			ui.Text("弹幕暂未连接").Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.text), s.Grow(1))
 			angle := float32(0)
 			if a.chatFailureExpanded {
 				angle = 90
 			}
-			ui.Icon(c, iconChevron).Size(12, 12).TextColor(p.muted).Rotate(b.Animate("expand", angle, 140*time.Millisecond))
+			ui.Icon(iconChevron).Style(s.Width(12), s.Height(12), s.TextColor(p.muted)).Style(s.Rotate(angle))
 		})
-		if b.Clicked() {
+		b.OnClick(func() {
+			defer redraw()
 			a.chatFailureExpanded = !a.chatFailureExpanded
-		}
-		ui.Box(c).Size(0, 0).Label(step.title + "：" + step.detail)
+		})
+		ui.Box().Style(s.Width(0), s.Height(0)).Label(step.title + "：" + step.detail)
 		if a.chatFailureExpanded {
-			ui.Text(c, step.detail).FontSize(11).TextColor(p.muted).MaxLines(3).Transition(menuContentTransition)
+			ui.Text(step.detail).Style(s.FontSize(11), s.TextColor(p.muted), s.MaxLines(3)).Style(menuContentTransition.attributes())
 		}
-		ui.Row(c).FillWidth().Gap(7).Children(func() {
-			if ui.Button(c, "重新连接弹幕").Grow(1).Basis(0).Height(28).FontSize(11).Clicked() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(7)).Children(func() {
+			ui.Button("重新连接弹幕").Style(s.Grow(1), s.Basis(0), s.Height(28), s.FontSize(11)).OnClick(func() {
+				defer redraw()
 				a.startChat(true)
-			}
-			if a.chatFailureExpanded && ui.Button(c, "导出诊断").Grow(1).Basis(0).Height(28).FontSize(11).Disabled(a.diagnosticsExporting).Clicked() {
-				a.exportDiagnostics()
+			})
+			if a.chatFailureExpanded {
+				ui.Button("导出诊断").Style(s.Grow(1), s.Basis(0), s.Height(28), s.FontSize(11)).Disabled(a.diagnosticsExporting).OnClick(func() {
+					defer redraw()
+					a.exportDiagnostics()
+				})
 			}
 		})
 		if a.chatFailureExpanded && a.targetRoom.Platform == platforms.Douyu && a.library != nil && !a.library.Preferences.DouyuLegacyTLS && strings.Contains(a.chatStatus, "加密连接失败") {
-			if ui.Button(c, "斗鱼连接兼容设置").FillWidth().Height(28).FontSize(11).Clicked() {
+			ui.Button("斗鱼连接兼容设置").Style(s.Width(s.Fill), s.Height(28), s.FontSize(11)).OnClick(func() {
+				defer redraw()
 				a.settingsWindow(settingsPlayback)
-			}
+			})
 		}
 	})
 }

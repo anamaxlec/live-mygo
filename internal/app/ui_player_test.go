@@ -37,7 +37,7 @@ func TestWatchTitleAlignsWithVideoAndNavigationStaysToItsLeft(t *testing.T) {
 			if metadata {
 				a.targetRoom = platforms.Room{Platform: platforms.Qie, Anchor: "测试主播"}
 			}
-			tester := ui.NewTester(a.view, width, 720)
+			tester := ui.NewTester(a.view, float32(width), 720)
 			tester.SetTitleBar(ui.TitleBar{Left: 96, Height: 58})
 			title, ok := tester.Find(a.title)
 			video, _ := tester.Find("直播画面，双击切换全屏")
@@ -83,6 +83,7 @@ func TestSidebarToggleStaysStationaryAcrossPagesAndToggle(t *testing.T) {
 	}
 
 	a.page, a.focusMode = "player", false
+	a.refreshUI()
 	tester.Frame()
 	tester.Advance(300 * time.Millisecond)
 	watchOpen, ok := tester.Find("显示 / 隐藏导航侧栏")
@@ -121,8 +122,8 @@ func TestWatchLayoutKeepsControlsInsideVideoAndChatOnRight(t *testing.T) {
 			t.Run(fmt.Sprintf("%d/sidebar=%v", width, sidebar), func(t *testing.T) {
 				state, _ := library.Load(filepath.Join(t.TempDir(), "library.json"))
 				room := platforms.Room{Platform: platforms.Bilibili, ID: "6", Title: "直播间标题", Anchor: "测试主播"}
-				a := &app{library: state, page: "player", focusMode: !sidebar, title: room.Title, targetRoom: room, shown: true, stats: player.Stats{Paused: true}, controlsUntil: time.Now().Add(time.Hour), chatList: ui.ListState{FollowEnd: true}, chatStatus: "已连接", stream: &platforms.Stream{Room: room, QualityID: 250, Qualities: []platforms.Quality{{ID: 250, Name: "超清"}}, Sources: []platforms.Source{{ID: "one", Name: "线路 1", Format: "FLV"}, {ID: "two", Name: "线路 2", Format: "HLS"}}, SourceID: "one"}, qualityLabel: "超清", chatMessages: []platforms.ChatMessage{{ID: 1, User: "观众", Text: "较长的中文消息应该自然换行，不挤占右侧边界，也不会横向撑开列表。"}}}
-				tester := ui.NewTester(a.view, width, 720)
+				a := &app{library: state, page: "player", focusMode: !sidebar, title: room.Title, targetRoom: room, shown: true, stats: player.Stats{Paused: true}, controlsUntil: time.Unix(1_000_000, 0).Add(time.Hour), chatList: roomListState{FollowEnd: true}, chatStatus: "已连接", stream: &platforms.Stream{Room: room, QualityID: 250, Qualities: []platforms.Quality{{ID: 250, Name: "超清"}}, Sources: []platforms.Source{{ID: "one", Name: "线路 1", Format: "FLV"}, {ID: "two", Name: "线路 2", Format: "HLS"}}, SourceID: "one"}, qualityLabel: "超清", chatMessages: []platforms.ChatMessage{{ID: 1, User: "观众", Text: "较长的中文消息应该自然换行，不挤占右侧边界，也不会横向撑开列表。"}}}
+				tester := ui.NewTester(a.view, float32(width), 720)
 				tester.SetTitleBar(ui.TitleBar{Left: 96, Height: 58})
 				back, _ := tester.Find("返回列表 · Esc")
 				if !sidebar && back.X < 108 {
@@ -152,6 +153,7 @@ func TestWatchLayoutKeepsControlsInsideVideoAndChatOnRight(t *testing.T) {
 					t.Fatal("没有显示真实备用线路")
 				}
 				a.sourceOpen = false
+				a.refreshUI()
 				tester.Frame()
 				if err := tester.Click("弹幕列表设置"); err != nil {
 					t.Fatal(err)
@@ -183,7 +185,7 @@ func TestWindowFollowingSubtractsChatAndHeader(t *testing.T) {
 
 func TestEmbeddedControlsHideAfterInactivity(t *testing.T) {
 	state, _ := library.Load(filepath.Join(t.TempDir(), "library.json"))
-	a := &app{library: state, page: "player", focusMode: true, shown: true, title: "测试直播", controlsUntil: time.Now().Add(time.Second)}
+	a := &app{library: state, page: "player", focusMode: true, shown: true, title: "测试直播", controlsUntil: time.Unix(1_000_000, 0).Add(time.Second)}
 	tester := ui.NewTester(a.view, 1180, 780)
 	if _, ok := tester.Find("暂停 · Space"); !ok {
 		t.Fatal("初始控制条不可见")
@@ -193,6 +195,7 @@ func TestEmbeddedControlsHideAfterInactivity(t *testing.T) {
 		t.Fatal("无操作后控制条仍可见")
 	}
 	a.qualityOpen = true
+	a.refreshUI()
 	tester.Frame()
 	tester.Advance(200 * time.Millisecond)
 	if _, ok := tester.Find("暂停 · Space"); !ok {
@@ -202,7 +205,7 @@ func TestEmbeddedControlsHideAfterInactivity(t *testing.T) {
 
 func TestSpaceOnVideoPausesInsteadOfOnlyActivatingContainer(t *testing.T) {
 	state, _ := library.Load(filepath.Join(t.TempDir(), "library.json"))
-	a := &app{library: state, page: "player", focusMode: true, shown: true, title: "测试直播", controlsUntil: time.Now().Add(time.Hour), player: &player.Player{}, playerOps: make(chan func(*player.Player), 2)}
+	a := &app{library: state, page: "player", focusMode: true, shown: true, title: "测试直播", controlsUntil: time.Unix(1_000_000, 0).Add(time.Hour), player: &player.Player{}, playerOps: make(chan func(*player.Player), 2)}
 	tester := ui.NewTester(a.view, 1180, 780)
 	if err := tester.Click("直播画面，双击切换全屏"); err != nil {
 		t.Fatal(err)
@@ -221,11 +224,12 @@ func TestQualityMenuListsEveryReturnedQuality(t *testing.T) {
 	state, _ := library.Load(filepath.Join(t.TempDir(), "library.json"))
 	room := platforms.Room{Platform: platforms.Douyu, ID: "182102", Title: "直播间标题", Anchor: "测试主播"}
 	qualities := []platforms.Quality{{ID: 0, Name: "原画1080P30"}, {ID: 4, Name: "蓝光4M"}, {ID: 3, Name: "超清"}, {ID: 2, Name: "高清"}}
-	a := &app{library: state, page: "player", title: room.Title, targetRoom: room, shown: true, stats: player.Stats{Paused: true}, controlsUntil: time.Now().Add(time.Hour), stream: &platforms.Stream{Room: room, QualityID: 4, Qualities: qualities, Sources: []platforms.Source{{ID: "line", Name: "线路 1", Format: "FLV"}}, SourceID: "line"}, qualityLabel: "蓝光4M"}
+	a := &app{library: state, page: "player", title: room.Title, targetRoom: room, shown: true, stats: player.Stats{Paused: true}, controlsUntil: time.Unix(1_000_000, 0).Add(time.Hour), stream: &platforms.Stream{Room: room, QualityID: 4, Qualities: qualities, Sources: []platforms.Source{{ID: "line", Name: "线路 1", Format: "FLV"}}, SourceID: "line"}, qualityLabel: "蓝光4M"}
 	tester := ui.NewTester(a.view, 1180, 720)
 	if err := tester.Click("切换清晰度"); err != nil {
 		t.Fatal(err)
 	}
+	a.refreshUI()
 	tester.Frame()
 	for _, quality := range qualities {
 		if _, ok := tester.Find(quality.Name); !ok {

@@ -4,8 +4,8 @@ package app
 
 import (
 	"runtime"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -58,20 +58,17 @@ func (a *app) watchHeaderTarget() float32 {
 }
 
 // 悬浮顶栏与播放控制条共享画面内的显隐和淡出进度。
-func (a *app) immersiveHeader(c *ui.Context, viewer *app, opacity float32) {
-	panel := floatingWatchControls(ui.Box(c.Key("immersive-header"))).Absolute().
-		Left(12).Right(12).Top(transportBottom).Height(52).Opacity(opacity).Hidden(opacity < .005).
+func (a *app) immersiveHeader(viewer *app, opacity float32) {
+	c := ui.Current()
+	panel := floatingWatchControls(ui.Box().Key("immersive-header")).Style(s.Position(s.Absolute), s.Left(12), s.Right(12), s.Top(transportBottom), s.Height(52), s.Opacity(opacity)).Hidden(opacity < .005).
 		Label("沉浸式浮动顶栏")
-	if panel.Hovered() || viewer.controlsKeyboard && panel.FocusWithin() {
-		viewer.controlsHeld = true
-		viewer.controlsUntil = c.Now().Add(2800 * time.Millisecond)
-	}
+	viewer.holdControls(panel, c)
 	rightPad := float32(18)
 	if runtime.GOOS == "windows" {
-		rightPad = max(18, titlebarRight(c, 12)-12)
+		rightPad = max(18, titlebarRight(12)-12)
 	}
 	panel.Children(func() {
-		a.watchHeaderControls(c, viewer, 18, rightPad, 0, true)
+		a.watchHeaderControls(viewer, 18, rightPad, 0, true)
 	})
 }
 

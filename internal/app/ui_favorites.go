@@ -20,6 +20,8 @@ func (a *app) favoriteRooms() []platforms.Room {
 	for i, r := range rooms {
 		if fresh, ok := a.libraryRooms[roomKey(r)]; ok {
 			rooms[i] = fresh
+		} else if a.failedFavorites[roomKey(r)] {
+			rooms[i].Live = false
 		}
 	}
 	sort.SliceStable(rooms, func(i, j int) bool {
@@ -39,13 +41,14 @@ func (a *app) refreshFavorites(force bool) {
 }
 
 func (a *app) refreshFavoriteRooms(force, notificationsOnly bool) {
-	if a.library == nil || a.win == nil || a.libraryRefreshing || len(a.library.Favorites) == 0 {
+	if a.closing || a.library == nil || a.win == nil || len(a.library.Favorites) == 0 {
 		return
 	}
-	if !force && time.Since(a.libraryRefresh) < time.Minute {
+	if !a.canRefreshFavorites(force, notificationsOnly, time.Now()) {
 		return
 	}
 	a.libraryRefreshing = true
+	a.notificationRefresh = notificationsOnly
 	rooms := append([]platforms.Room(nil), a.library.Favorites...)
 	if notificationsOnly {
 		rooms = nil
@@ -98,17 +101,16 @@ func (a *app) refreshFavoriteRooms(force, notificationsOnly bool) {
 		}
 		wg.Wait()
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.closing {
 				return
 			}
-			a.libraryRefreshing = false
-			a.libraryRefresh = time.Now()
-			a.notifyLiveRooms(results, time.Now())
-			if a.libraryRooms == nil {
-				a.libraryRooms = map[string]platforms.Room{}
-			}
-			for key, room := range results {
-				a.libraryRooms[key] = room
+			now := time.Now()
+			a.finishFavoriteRefresh(rooms, results, now)
+			a.notifyLiveRooms(results, now)
+			if a.fullRefreshPending {
+				a.fullRefreshPending = false
+				a.refreshFavorites(true)
 			}
 			fresh := make([]platforms.Room, 0, len(results))
 			for _, r := range results {
@@ -122,4 +124,42 @@ func (a *app) refreshFavoriteRooms(force, notificationsOnly bool) {
 			}
 		})
 	}()
+}
+
+func (a *app) canRefreshFavorites(force, notificationsOnly bool, now time.Time) bool {
+	if !force && !notificationsOnly && now.Sub(a.libraryRefresh) < time.Minute {
+		return false
+	}
+	if a.libraryRefreshing {
+		if !notificationsOnly && a.notificationRefresh {
+			a.fullRefreshPending = true
+		}
+		return false
+	}
+	return true
+}
+func (a *app) finishFavoriteRefresh(rooms []platforms.Room, results map[string]platforms.Room, now time.Time) {
+	a.libraryRefreshing = false
+	if !a.notificationRefresh {
+		a.libraryRefresh = now
+		a.libraryRooms = make(map[string]platforms.Room, len(results))
+		a.failedFavorites = make(map[string]bool)
+	}
+	a.notificationRefresh = false
+	if a.libraryRooms == nil {
+		a.libraryRooms = map[string]platforms.Room{}
+	}
+	if a.failedFavorites == nil {
+		a.failedFavorites = map[string]bool{}
+	}
+	for _, room := range rooms {
+		key := roomKey(room)
+		if fresh, ok := results[key]; ok {
+			a.libraryRooms[key] = fresh
+			delete(a.failedFavorites, key)
+		} else {
+			delete(a.libraryRooms, key)
+			a.failedFavorites[key] = true
+		}
+	}
 }

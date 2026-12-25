@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 	"strconv"
@@ -14,6 +15,9 @@ import (
 )
 
 type quickSearchState struct {
+	visible *ui.Signal[bool]
+	results *ui.Signal[uint64]
+
 	open, focus, loading            bool
 	query, platform, err, submitted string
 	rooms                           []platforms.Room
@@ -21,7 +25,7 @@ type quickSearchState struct {
 	hoveredKey                      string
 	pointerX, pointerY              float32
 	pointerKnown                    bool
-	handle                          ui.Handle
+	handle                          ui.Element
 	cancel                          context.CancelFunc
 	generation                      int
 }
@@ -92,10 +96,16 @@ func (a *app) openQuickSearch() {
 	a.closePlayerMenus()
 	a.chatSettingsOpen = false
 	a.quick.open, a.quick.focus = true, true
+	if a.quick.visible != nil {
+		a.quick.visible.Set(true)
+	}
 }
 
 func (a *app) closeQuickSearch() {
 	a.quick.open = false
+	if a.quick.visible != nil {
+		a.quick.visible.Set(false)
+	}
 	a.quick.loading = false
 	a.quick.hoveredKey = ""
 	a.quick.pointerKnown = false
@@ -187,6 +197,7 @@ func (a *app) submitQuickSearch() {
 			}
 			done, failed := completed == len(sources), failures
 			a.win.Update(func() {
+				defer a.refreshSearch()
 				if a.closing || !a.quick.open || a.quick.generation != gen {
 					return
 				}
@@ -237,41 +248,57 @@ func (a *app) quickRoomGroups() []quickRoomGroup {
 	return []quickRoomGroup{{"我的关注", favorites}, {"最近观看", recent}}
 }
 
-func (a *app) quickSearchView(c *ui.Context) {
+func (a *app) refreshSearch() {
+	if sig := a.quick.results; sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
+}
+func (a *app) quickSearchView() {
 	// Overlay 根节点在关闭时仍保留，面板退出不改变底下的页面布局。
-	ui.Overlay(c, func() {})
-	wasOpen := a.quick.open
-	p := colors(c.Theme())
-	ui.DialogBase(c.Key("quick-search"), &a.quick.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, .26)).Justify(ui.Start).Padding(100, 24, 24, 24).Transition(ui.ElementTransition{Colors: true, Duration: 180 * time.Millisecond, Ease: ui.EaseOut, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
-		panel.Width(590).MaxWidthPercent(100).Label("快捷搜索直播")
-		panel.TransformOrigin(.5, 0).Transition(ui.ElementTransition{
-			Size: true, Duration: 220 * time.Millisecond, Ease: ui.CubicBezier(.18, .9, .3, 1.08),
-			Enter: &ui.Motion{Y: -12, Scale: .965}, Exit: &ui.Motion{Y: -8, Scale: .985},
-		})
-		floatingPanel(panel, p)
-		groups := a.quickRoomGroups()
-		added := make(map[string]bool)
-		if a.page == "monitor" {
-			for _, room := range a.monitorRooms() {
-				added[roomKey(room)] = true
+	c := ui.Current()
+
+	a.quick.visible = ui.NewSignal(a.quick.open)
+	a.quick.results = ui.NewSignal(uint64(0))
+	ui.OnCleanup(func() { a.quick.visible = nil; a.quick.results = nil })
+	ui.Watch(a.quick.visible.Get, func(open, prev bool) {
+		if !open && a.quick.open {
+			a.closeQuickSearch()
+			if a.page == "player" {
+				a.transportHandle.Focus()
+			}
+			if a.page == "monitor" {
+				a.refreshUI()
 			}
 		}
-		var flatRooms []platforms.Room
-		for _, group := range groups {
-			flatRooms = append(flatRooms, group.rooms...)
-		}
-		if a.quick.selected >= len(flatRooms) {
-			a.quick.selected = len(flatRooms) - 1
-		}
-		px, py, pok := backdrop.PointerPosition()
-		pointerMoved := pok && a.quick.pointerKnown && (px != a.quick.pointerX || py != a.quick.pointerY)
-		if pok {
-			a.quick.pointerX, a.quick.pointerY, a.quick.pointerKnown = px, py, true
-		} else {
-			a.quick.pointerKnown = false
+	})
+	ui.DialogBase(a.quick.visible, func(backdrop, panel ui.Element) {
+		p := colors(c.Theme())
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, .26)), s.Justify(s.Start), s.Padding(100, 24, 24, 24)).Style(motionTransition{Colors: true, Duration: 180 * time.Millisecond, Ease: ui.EaseOut, Enter: &motionPose{}, Exit: &motionPose{}}.attributes())
+		panel.Style(s.Width(590), s.MaxWidth(s.Percent(100))).Label("快捷搜索直播")
+		panel.Style(s.Origin(.5, 0)).Style(motionTransition{
+			Size: true, Duration: 220 * time.Millisecond, Ease: ui.CubicBezier(.18, .9, .3, 1.08),
+			Enter: &motionPose{Y: -12, Scale: .965}, Exit: &motionPose{Y: -8, Scale: .985},
+		}.attributes())
+		floatingPanel(panel, p)
+		roomsNow := func() ([]quickRoomGroup, map[string]bool, []platforms.Room) {
+			groups := a.quickRoomGroups()
+			added := make(map[string]bool)
+			if a.page == "monitor" {
+				for _, room := range a.monitorRooms() {
+					added[roomKey(room)] = true
+				}
+			}
+			var flatRooms []platforms.Room
+			for _, group := range groups {
+				flatRooms = append(flatRooms, group.rooms...)
+			}
+			if a.quick.selected >= len(flatRooms) {
+				a.quick.selected = len(flatRooms) - 1
+			}
+			return groups, added, flatRooms
 		}
 		openSelected := func(side bool) bool {
+			_, added, flatRooms := roomsNow()
 			if strings.TrimSpace(a.quick.query) != a.quick.submitted {
 				return false
 			}
@@ -284,19 +311,23 @@ func (a *app) quickSearchView(c *ui.Context) {
 					return false
 				}
 				a.addMonitorRoom(room)
+				a.refreshUI()
+				a.quick.handle.Focus()
 				a.quick.focus = true
 				return true
 			}
 			if side && a.canAddSideRoom(room) {
 				a.closeQuickSearch()
-				a.openSideRoom(c, room)
+				a.openSideRoom(room)
 				return true
 			}
 			a.closeQuickSearch()
 			a.playRoom(room)
 			return true
 		}
-		c.OnShortcut(0, ui.KeyDown, func() {
+		ui.Shortcut(0, ui.KeyDown, func() {
+			defer a.refreshSearch()
+			_, _, flatRooms := roomsNow()
 			if len(flatRooms) == 0 {
 				return
 			}
@@ -306,7 +337,9 @@ func (a *app) quickSearchView(c *ui.Context) {
 				a.quick.selected = (a.quick.selected + 1) % len(flatRooms)
 			}
 		})
-		c.OnShortcut(0, ui.KeyUp, func() {
+		ui.Shortcut(0, ui.KeyUp, func() {
+			defer a.refreshSearch()
+			_, _, flatRooms := roomsNow()
 			if len(flatRooms) == 0 {
 				return
 			}
@@ -316,29 +349,56 @@ func (a *app) quickSearchView(c *ui.Context) {
 				a.quick.selected--
 			}
 		})
-		c.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
+		ui.Shortcut(ui.Cmd, ui.KeyEnter, func() {
+			defer func() {
+				if a.quick.open {
+					a.refreshSearch()
+				} else {
+					a.refreshUI()
+				}
+			}()
 			openSelected(true)
 		})
-		ui.Column(c).Gap(13).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconSearch).Size(18, 18).TextColor(p.muted)
-				input := ui.TextInput(c, &a.quick.query).Bind(&a.quick.handle).Placeholder("搜索主播、房间号或直播间链接").Label("快捷搜索内容").Grow(1).MinWidth(0).Height(34).FontSize(13)
+		ui.Column().Style(s.Gap(13)).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconSearch).Style(s.Width(18), s.Height(18), s.TextColor(p.muted))
+				query := model(&a.quick.query)
+				input := ui.TextInput(query).Placeholder("搜索主播、房间号或直播间链接")
+				input.Ref(&a.quick.handle).Label("快捷搜索内容").Style(s.Grow(1), s.MinWidth(0), s.Height(34), s.FontSize(13))
 				if a.quick.focus {
-					a.quick.handle.Focus(c)
+					a.quick.handle.Focus()
 					a.quick.focus = false
 				}
-				if input.Changed() {
+				input.OnChange(func() {
+					a.quick.query = query.Peek()
+					a.refreshSearch()
 					a.quick.selected = -1
-				}
-				if input.Submitted() && !openSelected(false) {
-					a.submitQuickSearch()
-				}
-				if iconButton(c, iconClose, "关闭快捷搜索 · Esc").Clicked() {
+				})
+				input.OnSubmit(func() {
+					defer func() {
+						if a.quick.open {
+							a.refreshSearch()
+						} else {
+							a.refreshUI()
+						}
+					}()
+					if !openSelected(false) {
+						a.submitQuickSearch()
+					}
+				})
+				iconButton(iconClose, "关闭快捷搜索 · Esc").OnClick(func() {
 					a.closeQuickSearch()
-				}
+				})
 			})
-			ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
-				if ui.Select(c, &a.quick.platform, append([]string{allSearchSources}, a.sourceLabels()...)).Width(116).Height(29).FontSize(11.5).Label("快捷搜索平台").Changed() {
+			ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
+				selectValue(&a.quick.platform, append([]string{allSearchSources}, a.sourceLabels()...)).Style(s.Width(116), s.Height(29), s.FontSize(11.5)).Label("快捷搜索平台").OnChange(func() {
+					defer func() {
+						if a.quick.open {
+							a.refreshSearch()
+						} else {
+							a.refreshUI()
+						}
+					}()
 					if a.quick.cancel != nil {
 						a.quick.cancel()
 					}
@@ -351,117 +411,144 @@ func (a *app) quickSearchView(c *ui.Context) {
 					if trimmed := strings.TrimSpace(a.quick.query); trimmed != "" && !directRoomQuery(trimmed) {
 						a.submitQuickSearch()
 					}
-				}
+				})
 				hint := "↑↓ 选择 · ↵ 打开"
 				if a.page == "monitor" {
 					hint = "↑↓ 选择 · ↵ 加入"
 				}
-				ui.Text(c, hint).FontSize(10.5).TextColor(p.faint).Grow(1)
-				if a.quick.loading {
-					ui.Spinner(c).Size(13, 13)
-				}
-				label := "搜索"
-				if directRoomQuery(strings.TrimSpace(a.quick.query)) {
-					label = "打开直播间"
-					if a.page == "monitor" {
-						label = "加入监控室"
+				ui.Text(hint).Style(s.FontSize(10.5), s.TextColor(p.faint), s.Grow(1))
+				ui.DynamicOn(a.quick.results.Get, func(uint64) {
+					if a.quick.loading {
+						ui.Spinner().Style(s.Width(13), s.Height(13))
 					}
-				}
-				if ui.Button(c, label).Height(29).FontSize(11.5).Disabled(strings.TrimSpace(a.quick.query) == "" || a.quick.loading).Clicked() {
-					a.submitQuickSearch()
-				}
-			})
-			ui.Box(c).Height(1).Background(p.line)
-			_, height := c.Size()
-			ui.Scroll(c.Key("results")).MaxHeight(max(100, min(360, height-285))).Children(func() {
-				ui.Column(c).Gap(4).Children(func() {
-					roomCount := 0
-					flatIndex := 0
-					hoveredKey := ""
-					for _, group := range groups {
-						if group.label != "" && len(group.rooms) > 0 {
-							ui.Text(c, group.label).FontSize(10.5).FontWeight(500).TextColor(p.muted).Padding(2, 8, 5, 8)
+					label := "搜索"
+					if directRoomQuery(strings.TrimSpace(a.quick.query)) {
+						label = "打开直播间"
+						if a.page == "monitor" {
+							label = "加入监控室"
 						}
-						roomCount += len(group.rooms)
-						for _, room := range group.rooms {
-							idx := flatIndex
-							flatIndex++
-							key := roomKey(room)
-							action := "切换到 "
-							alreadyAdded := added[key]
-							if a.page == "monitor" {
-								action = "加入监控室 "
-								if alreadyAdded {
-									action = "已添加 "
-								}
-							}
-							b := ui.ButtonBase(c.Key(key)).FillWidth().Height(62).Padding(8).Gap(11).Radius(8).AlignItems(ui.Center).
-								Label(action + a.displayRoomName(room) + " " + room.Title).Disabled(alreadyAdded)
-							if b.Hovered() {
-								hoveredKey = key
-								if !alreadyAdded && (pointerMoved || key != a.quick.hoveredKey) {
-									a.quick.selected = idx
-								}
-							}
-							if idx == a.quick.selected && !alreadyAdded {
-								b.Background(p.selected).FocusRing(true)
+					}
+					ui.Button(label).Style(s.Height(29), s.FontSize(11.5)).Disabled(strings.TrimSpace(a.quick.query) == "" || a.quick.loading).OnClick(func() {
+						defer func() {
+							if a.quick.open {
+								a.refreshSearch()
 							} else {
-								buttonFeedback(b, p)
+								a.refreshUI()
 							}
-							if a.page != "monitor" && a.canAddSideRoom(room) {
-								b.ContextMenu(func(m *ui.Menu) {
-									if m.Item("在副画面播放").Chosen() {
-										a.closeQuickSearch()
-										a.openSideRoom(c, room)
-									}
-								})
+						}()
+						a.submitQuickSearch()
+					})
+				})
+			})
+			ui.Box().Style(s.Height(1), s.Background(p.line))
+			_, height := viewSize(c)
+			ui.ScrollView().Key("results").Style(s.MaxHeight(max(100, min(360, height-285)))).Children(func() {
+				ui.Column().Style(s.Gap(4)).Children(func() {
+					ui.DynamicOn(a.quick.results.Get, func(uint64) {
+						groups, added, _ := roomsNow()
+						roomCount := 0
+						flatIndex := 0
+
+						for _, group := range groups {
+							if group.label != "" && len(group.rooms) > 0 {
+								ui.Text(group.label).Style(s.FontSize(10.5), s.FontWeight(500), s.TextColor(p.muted), s.Padding(2, 8, 5, 8))
 							}
-							b.Children(func() {
-								ui.Box(c).Size(64, 40).Radius(6).Clip().Shrink(0).Children(func() { a.coverImage(c, room.Cover, 6); sourceBadge(c, room.Platform, true) })
-								ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-									ui.Text(c, a.displayRoomName(room)).FontSize(12).FontWeight(500).TextColor(p.text).SingleLine()
-									ui.Text(c, room.Platform.Name()+" · "+room.Title).FontSize(10.5).TextColor(p.muted).SingleLine()
-								})
-								if alreadyAdded {
-									ui.Text(c, "已添加").FontSize(10.5).TextColor(p.muted)
-								} else {
-									icon := iconPlay
-									if a.page == "monitor" {
-										icon = iconPlus
-									}
-									ui.Icon(c, icon).Size(13, 13).TextColor(p.muted)
-								}
-							})
-							if b.Clicked() {
+							roomCount += len(group.rooms)
+							for _, room := range group.rooms {
+								idx := flatIndex
+								flatIndex++
+								key := roomKey(room)
+								action := "切换到 "
+								alreadyAdded := added[key]
 								if a.page == "monitor" {
-									a.addMonitorRoom(room)
-									a.quick.focus = true
-								} else {
-									a.closeQuickSearch()
-									a.playRoom(room)
+									action = "加入监控室 "
+									if alreadyAdded {
+										action = "已添加 "
+									}
 								}
+								b := ui.ButtonBase().Key(key).Style(s.Width(s.Fill), s.Height(62), s.Padding(8), s.Gap(11), s.Radius(8), s.Align(s.Center)).
+									Label(action + a.displayRoomName(room) + " " + room.Title).Disabled(alreadyAdded)
+								b.OnPointerMove(func(x, y float32) {
+									if alreadyAdded || a.quick.hoveredKey == key && a.quick.pointerX == x && a.quick.pointerY == y {
+										return
+									}
+									a.quick.hoveredKey, a.quick.pointerX, a.quick.pointerY = key, x, y
+									a.quick.selected = idx
+								})
+								if idx == a.quick.selected && !alreadyAdded {
+									b.Style(s.Background(p.selected)).FocusRing(true)
+								} else {
+									buttonFeedback(b, p)
+								}
+								if a.page != "monitor" && a.canAddSideRoom(room) {
+									b.ContextMenu(func(m *ui.Menu) {
+										m.Item("在副画面播放").OnClick(func() {
+											defer func() {
+												if a.quick.open {
+													a.refreshSearch()
+												} else {
+													a.refreshUI()
+												}
+											}()
+											a.closeQuickSearch()
+											a.openSideRoom(room)
+										})
+									})
+								}
+								b.Children(func() {
+									ui.Box().Style(s.Width(64), s.Height(40), s.Radius(6), s.Overflow(s.Clip), s.NoShrink(true)).Children(func() { a.coverImage(room.Cover, 6); sourceBadge(room.Platform, true) })
+									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+										ui.Text(a.displayRoomName(room)).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.text), s.SingleLine(true))
+										ui.Text(room.Platform.Name()+" · "+room.Title).Style(s.FontSize(10.5), s.TextColor(p.muted), s.SingleLine(true))
+									})
+									if alreadyAdded {
+										ui.Text("已添加").Style(s.FontSize(10.5), s.TextColor(p.muted))
+									} else {
+										icon := iconPlay
+										if a.page == "monitor" {
+											icon = iconPlus
+										}
+										ui.Icon(icon).Style(s.Width(13), s.Height(13), s.TextColor(p.muted))
+									}
+								})
+								b.OnClick(func() {
+									defer func() {
+										if a.quick.open {
+											a.refreshSearch()
+										} else {
+											a.refreshUI()
+										}
+									}()
+									if a.page == "monitor" {
+										a.addMonitorRoom(room)
+										a.refreshUI()
+										a.quick.handle.Focus()
+										a.quick.focus = true
+									} else {
+										a.closeQuickSearch()
+										a.playRoom(room)
+									}
+								})
 							}
 						}
-					}
-					a.quick.hoveredKey = hoveredKey
-					message := a.quick.err
-					if message == "" && roomCount == 0 && !a.quick.loading {
-						if a.quick.submitted != "" {
-							message = "没有找到直播间，换个主播名或直接输入房间号。"
-						} else if a.page == "monitor" {
-							message = "搜索主播，或粘贴直播间链接加入监控室。"
-						} else {
-							message = "输入主播名搜索，粘贴链接或房间号直接打开。"
+
+						message := a.quick.err
+						if message == "" && roomCount == 0 && !a.quick.loading {
+							if a.quick.submitted != "" {
+								message = "没有找到直播间，换个主播名或直接输入房间号。"
+							} else if a.page == "monitor" {
+								message = "搜索主播，或粘贴直播间链接加入监控室。"
+							} else {
+								message = "输入主播名搜索，粘贴链接或房间号直接打开。"
+							}
 						}
-					}
-					if message != "" {
-						ui.Text(c, message).FontSize(11.5).TextColor(p.muted).MaxLines(3).Padding(10, 8)
-					}
+						if message != "" {
+							ui.Text(message).Style(s.FontSize(11.5), s.TextColor(p.muted), s.MaxLines(3), s.Padding(10, 8))
+						}
+					})
 				})
 			})
 		})
 	})
-	if wasOpen && !a.quick.open {
-		a.closeQuickSearch()
-	}
+
 }

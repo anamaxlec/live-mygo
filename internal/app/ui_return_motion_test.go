@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 )
@@ -15,18 +16,18 @@ import (
 func TestReturnToCardBendsTowardTheActualCard(t *testing.T) {
 	card := ui.Rect{X: 23, Y: 163, W: 91, H: 53}
 	var start time.Time
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		if start.IsZero() {
 			start = c.Now()
 		}
-		c.Root().Background(ui.RGB(255, 255, 255))
+		c.Root().Style(s.Background(s.RGB(255, 255, 255)))
 		fx := returnToCardEffect{start: start, duration: returnToCardDuration, card: &card}
-		ui.Overlay(c, func() {
-			ui.Box(c.Key("test-sheet")).Absolute().Fill().Background(ui.RGB(180, 30, 100)).Effect(fx)
+		ui.Overlay(func() {
+			fx.attach(ui.Box().Key("test-sheet").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(180, 30, 100))))
 		})
 	}, 360, 240)
-	tester.Advance(returnToCardDuration * 2 / 5)
-	tester.Frame()
+	tester.Advance(returnToCardDuration*2/5 - 2*testFrame)
 	img := tester.Image()
 	inkAt := func(y int) (left, width int) {
 		left = img.Bounds().Dx()
@@ -52,8 +53,7 @@ func TestReturnToCardBendsTowardTheActualCard(t *testing.T) {
 	if pixel := img.RGBAAt(middleLeft-5, middleY); pixel.R != 255 || pixel.G != 255 || pixel.B != 255 {
 		t.Fatalf("收拢动画在画面外留下了阴影：%v", pixel)
 	}
-	tester.Advance(returnToCardDuration * 55 / 100)
-	tester.Frame()
+	tester.Advance(returnToCardDuration*55/100 - testFrame)
 	img = tester.Image()
 	_, above := inkAt(162)
 	_, below := inkAt(217)
@@ -151,7 +151,7 @@ func TestReturnWhileCardIsOpeningOrReconnecting(t *testing.T) {
 			a.title = a.targetRoom.Title
 			frame := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 16, 9)))
 			a.returnFrame = frame
-			view := ui.NewTester(a.view, 1000, 580)
+			view := clockedTester(a.view, 1000, 580)
 			if err := view.Click("返回正在播放的直播间"); err != nil {
 				t.Fatal(err)
 			}

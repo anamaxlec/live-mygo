@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 )
@@ -23,7 +24,7 @@ func startupPage(page string) string {
 
 type homeCatalogState struct {
 	rooms   []platforms.Room
-	grid    ui.ListState
+	grid    roomListState
 	updated time.Time
 }
 
@@ -92,6 +93,7 @@ func (a *app) loadHome() {
 			defer done()
 			result, err := a.client.Recommend(request, source, 1)
 			a.win.Update(func() {
+				defer a.refreshUI()
 				if a.closing || gen != a.catalogGeneration || ctx.Err() != nil {
 					return
 				}
@@ -154,36 +156,44 @@ func (a *app) preferredChatWidth() float32 {
 	}
 	return chatPanelWidth
 }
-func (a *app) chatWidth(c *ui.Context, side float32) float32 {
-	w, _ := c.Size()
+func (a *app) chatWidth(side float32) float32 {
+	c := ui.Current()
+	w, _ := viewSize(c)
 	return min(a.preferredChatWidth(), max(minChatWidth, (w-side)*.48))
 }
-func (a *app) chatResizeHandle(c *ui.Context, width, edge float32) {
-	grip := ui.Box(c.Key("chat-resize")).Absolute().Top(edge).Bottom(edge).Right(width + edge - 4).Width(8).Cursor(ui.CursorResizeEW).Label("调整弹幕栏宽度")
+func (a *app) chatResizeHandle(width, edge float32) {
+	c := ui.Current()
+	grip := ui.Box().Key("chat-resize").Style(s.Position(s.Absolute), s.Top(edge), s.Bottom(edge), s.Right(width+edge-4), s.Width(8), s.Cursor(s.CursorResizeEW)).Label("调整弹幕栏宽度")
 	if a.snap {
 		return
 	}
-	_, _, pressed := grip.Dragged()
-	if pressed && a.library != nil {
-		// 分隔条跟随布局移动，拖动基准固定在窗口坐标系。
-		px, _, _ := c.Root().PointerPosition()
-		if !a.chatResizing {
-			a.chatResizing = true
-			a.chatDragPx, a.chatDragWidth = px, width
+	grip.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
 		}
-		target := max(minChatWidth, min(maxChatWidth, a.chatDragWidth+a.chatDragPx-px))
-		if target != float32(a.library.Preferences.ChatWidth) {
-			next := a.library.Preferences
-			next.ChatWidth = float64(target)
-			a.previewPreferences(next)
+		pressed := ev.Kind == ui.PointerPress || ev.Kind == ui.PointerMove
+		if pressed && a.library != nil {
+			// 分隔条跟随布局移动，拖动基准固定在窗口坐标系。
+			px := ev.Window.X
+			if !a.chatResizing {
+				a.chatResizing = true
+				a.chatDragPx, a.chatDragWidth = px, width
+			}
+			target := max(minChatWidth, min(maxChatWidth, a.chatDragWidth+a.chatDragPx-px))
+			if target != float32(a.library.Preferences.ChatWidth) {
+				next := a.library.Preferences
+				next.ChatWidth = float64(target)
+				a.previewPreferences(next)
+			}
+		} else if a.chatResizing {
+			a.chatResizing = false
+			a.fitWindowToVideo(true)
 		}
-	} else if a.chatResizing {
-		a.chatResizing = false
-		a.fitWindowToVideo(true)
-	}
-	if grip.Hovered() || a.chatResizing {
-		grip.Background(colors(c.Theme()).line)
-	}
+		if !pressed {
+			redraw()
+		}
+	})
+	grip.Style(s.Hover(s.Background(colors(c.Theme()).line)))
 }
 func (a *app) closePlayback() {
 	if a.monitorKey != "" {
@@ -234,6 +244,7 @@ func (a *app) setSleep(minutes int) {
 	deadline := a.sleepUntil
 	a.sleepTimer = time.AfterFunc(time.Until(deadline), func() {
 		a.win.Update(func() {
+			defer a.refreshUI()
 			a.finishSleep(deadline)
 		})
 	})
@@ -249,15 +260,17 @@ func (a *app) sleepMenu(m *ui.Menu) {
 	if !a.sleepUntil.IsZero() {
 		remaining := max(1, int(time.Until(a.sleepUntil).Minutes()+.999))
 		m.Item(fmt.Sprintf("剩余 %d 分钟 · %s 停止", remaining, a.sleepUntil.Format("15:04"))).Disabled(true)
-		if m.Item("取消定时").Chosen() {
+		m.Item("取消定时").OnClick(func() {
+			defer redraw()
 			a.cancelSleep()
-		}
+		})
 		m.Separator()
 	}
 	for _, minutes := range []int{15, 30, 60, 90, 120} {
-		if m.Item(fmt.Sprintf("%d 分钟后停止", minutes)).Chosen() {
+		m.Item(fmt.Sprintf("%d 分钟后停止", minutes)).OnClick(func() {
+			defer redraw()
 			a.setSleep(minutes)
-		}
+		})
 	}
 }
 func (a *app) toggleCompanion() {
@@ -304,6 +317,7 @@ func (a *app) toggleCompanion() {
 		a.win.SetContentBounds(a.companionBounds)
 		// AppKit 显示窗口按钮后可能重新布局标题栏，交回 MyGo 恢复红绿灯位置。
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if !a.closing && !a.companion {
 				a.win.SetTitle(a.win.Title())
 			}
@@ -324,54 +338,55 @@ func (a *app) toggleCompanion() {
 	}
 	a.win.Invalidate()
 }
-func (a *app) companionView(c *ui.Context) {
-	w, h := c.Size()
+func (a *app) companionView() {
+	c := ui.Current()
+	w, h := viewSize(c)
 	if a.surface != nil {
 		a.surface.SetCorners(0, false)
 	}
-	a.videoView(c, ui.Rect{W: w, H: h}, false)
+	a.videoView(ui.Rect{W: w, H: h}, false)
 }
 
-func (a *app) companionHeader(c *ui.Context, opacity float32) {
-	bar := ui.Row(c.Key("companion-title")).Absolute().Top(8).Left(8).Right(8).Height(34).PaddingX(6).Gap(5).AlignItems(ui.Center).Radius(10).DragWindow().Background(ui.RGBA(24, 24, 28, .8)).Opacity(opacity).Hidden(opacity < .005).Label("小窗标题栏")
-	if bar.Hovered() || a.controlsKeyboard && bar.FocusWithin() {
-		a.controlsHeld = true
-		a.controlsUntil = c.Now().Add(2800 * time.Millisecond)
-	}
+func (a *app) companionHeader(opacity float32) {
+	c := ui.Current()
+	bar := ui.Row().Key("companion-title").Style(s.Position(s.Absolute), s.Top(8), s.Left(8), s.Right(8), s.Height(34), s.Padding(0, 6, 0, 6), s.Gap(5), s.Align(s.Center), s.Radius(10), s.Background(s.RGBA(24, 24, 28, .8)), s.Opacity(opacity)).DragWindow().Hidden(opacity < .005).Label("小窗标题栏")
+	a.holdControls(bar, c)
 	bar.Children(func() {
-		ui.Text(c, a.title).FontSize(11).TextColor(ui.RGBA(255, 255, 255, .9)).SingleLine().Grow(1).MinWidth(0).MarginX(4)
-		if a.mediaButton(c, iconExitFullscreen, "返回完整窗口").Size(26, 26).Clicked() {
+		ui.Text(a.title).Style(s.FontSize(11), s.TextColor(s.RGBA(255, 255, 255, .9)), s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.Margin(0, 4, 0, 4))
+		a.mediaButton(iconExitFullscreen, "返回完整窗口").Style(s.Width(26), s.Height(26)).OnClick(func() {
+			defer redraw()
 			a.toggleCompanion()
-		}
-		if a.mediaButton(c, iconClose, "关闭当前直播").Size(26, 26).Clicked() {
+		})
+		a.mediaButton(iconClose, "关闭当前直播").Style(s.Width(26), s.Height(26)).OnClick(func() {
+			defer redraw()
 			a.closePlayback()
-		}
+		})
 	})
 }
-func (a *app) companionControls(c *ui.Context, width, opacity float32) {
-	panel := ui.Row(c.Key("companion-controls")).Absolute().Bottom(12).Left((width - 84) / 2).Width(84).Height(40).PaddingX(6).Radius(12).AlignItems(ui.Center).Justify(ui.Center).Background(ui.RGBA(24, 24, 28, .85)).Opacity(opacity).Hidden(opacity < .005)
-	if panel.Hovered() || a.controlsKeyboard && panel.FocusWithin() {
-		a.controlsHeld = true
-		a.controlsUntil = c.Now().Add(2800 * time.Millisecond)
-	}
+func (a *app) companionControls(width, opacity float32) {
+	c := ui.Current()
+	panel := ui.Row().Key("companion-controls").Style(s.Position(s.Absolute), s.Bottom(12), s.Left((width-84)/2), s.Width(84), s.Height(40), s.Padding(0, 6, 0, 6), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGBA(24, 24, 28, .85)), s.Opacity(opacity)).Hidden(opacity < .005)
+	a.holdControls(panel, c)
 	panel.Children(func() {
 		icon := iconPause
 		if a.stats.Paused {
 			icon = iconPlay
 		}
-		if a.mediaButton(c, icon, "暂停 / 继续").Bind(&a.playControl).Clicked() {
+		a.mediaButton(icon, "暂停 / 继续").Ref(&a.playControl).OnClick(func() {
+			defer redraw()
 			a.togglePause()
-		}
+		})
 		icon = iconVolume
 		if a.stats.Muted || a.volume == 0 {
 			icon = iconMuted
 		}
-		if a.mediaButton(c, icon, "快速静音").Clicked() {
+		a.mediaButton(icon, "快速静音").OnClick(func() {
+			defer redraw()
 			a.toggleMute()
-		}
+		})
 	})
 	if a.focusControls && opacity > .01 {
-		a.playControl.Focus(c)
+		a.playControl.Focus()
 		a.focusControls = false
 	}
 }

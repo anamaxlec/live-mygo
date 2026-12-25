@@ -13,6 +13,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,9 +24,10 @@ func (s *Surface) initMaterialCorners(msgSend uintptr, canvas objc.ID) error {
 	purego.RegisterFunc(&initRect, msgSend)
 	purego.RegisterFunc(&s.setImageSize, msgSend)
 	// 在启动播放、后台字图任务之前生成一次；按 MyGo 自身的连续圆角绘制。
-	shape := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Fill().Radius(16).Background(ui.Hex("#ffffff"))
+	shape := ui.Render(func() {
+		c := ui.Current()
+		c.Root().Style(style.Background(style.Transparent))
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Radius(16), style.Background(style.Hex("#ffffff")))
 	}, 32, 32, 4)
 	for i := range s.cornerViews {
 		mask := image.NewNRGBA(image.Rect(0, 0, 64, 64))

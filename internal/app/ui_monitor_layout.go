@@ -4,7 +4,6 @@ package app
 
 import (
 	"slices"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
@@ -143,39 +142,44 @@ func (a *app) setMonitorArrangement(id string) {
 }
 
 // 拖动按指针相对按下位置的总位移计算，画面被边界卡住后往回拖不会与指针错开。
-func (a *app) dragMonitorTile(c *ui.Context, grip ui.Element, key string, frame, canvas ui.Rect, resize bool) {
-	_, _, pressed := grip.Dragged()
-	if !pressed {
-		if a.monitorDrag.key == key && a.monitorDrag.resize == resize {
-			a.finishMonitorDrag(canvas)
+func (a *app) dragMonitorTile(grip ui.Element, key string, frame, canvas ui.Rect, resize bool) {
+	grip.OnPointer(func(ev ui.PointerEvent) {
+
+		if ev.Button != 0 {
+			return
 		}
-		return
-	}
-	px, py, _ := c.Root().PointerPosition()
-	if a.monitorDrag.key == "" {
-		a.monitorSelected = key
-		a.monitorDrag = monitorDrag{key: key, resize: resize, startX: px, startY: py, origin: frame, frame: frame}
-		c.After(time.Millisecond)
-		return
-	}
-	drag := &a.monitorDrag
-	if drag.key != key || drag.resize != resize {
-		return
-	}
-	dx, dy := px-drag.startX, py-drag.startY
-	next := drag.origin
-	if resize {
-		maxWidth, maxHeight := canvas.X+canvas.W-next.X, canvas.Y+canvas.H-next.Y
-		next.W = max(min(monitorMinTileWidth, maxWidth), min(maxWidth, next.W+dx))
-		next.H = max(min(monitorMinTileHeight, maxHeight), min(maxHeight, next.H+dy))
-	} else {
-		next.X = max(canvas.X, min(canvas.X+canvas.W-next.W, next.X+dx))
-		next.Y = max(canvas.Y, min(canvas.Y+canvas.H-next.H, next.Y+dy))
-	}
-	if next != drag.frame {
-		drag.frame, drag.changed = next, true
-	}
-	c.After(time.Millisecond)
+		pressed := ev.Kind == ui.PointerPress || ev.Kind == ui.PointerMove
+		if !pressed {
+			if a.monitorDrag.key == key && a.monitorDrag.resize == resize {
+				a.finishMonitorDrag(canvas)
+				redraw()
+			}
+			return
+		}
+		px, py := ev.Window.X, ev.Window.Y
+		if a.monitorDrag.key == "" {
+			a.monitorSelected = key
+			a.monitorDrag = monitorDrag{key: key, resize: resize, startX: px, startY: py, origin: frame, frame: frame}
+			return
+		}
+		drag := &a.monitorDrag
+		if drag.key != key || drag.resize != resize {
+			return
+		}
+		dx, dy := px-drag.startX, py-drag.startY
+		next := drag.origin
+		if resize {
+			maxWidth, maxHeight := canvas.X+canvas.W-next.X, canvas.Y+canvas.H-next.Y
+			next.W = max(min(monitorMinTileWidth, maxWidth), min(maxWidth, next.W+dx))
+			next.H = max(min(monitorMinTileHeight, maxHeight), min(maxHeight, next.H+dy))
+		} else {
+			next.X = max(canvas.X, min(canvas.X+canvas.W-next.W, next.X+dx))
+			next.Y = max(canvas.Y, min(canvas.Y+canvas.H-next.H, next.Y+dy))
+		}
+		if next != drag.frame {
+			drag.frame, drag.changed = next, true
+		}
+	})
 }
 
 func (a *app) finishMonitorDrag(canvas ui.Rect) {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
 	"live-mygo/internal/platforms"
@@ -77,6 +78,7 @@ func (a *app) previewMonitor(state library.MonitorState) {
 	var timer *time.Timer
 	timer = time.AfterFunc(300*time.Millisecond, func() {
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.monitorSaveTimer == timer && a.library.Monitor != nil {
 				a.saveMonitor(*a.library.Monitor)
 			}
@@ -313,7 +315,7 @@ func (a *app) startMonitorViewer(room platforms.Room) {
 		return
 	}
 	child.surface = surface
-	child.surface.SetFrameCallback(a.win.Invalidate)
+	child.bindVideoFrames()
 	child.playerDone = make(chan struct{})
 	go child.runPlayer(surface)
 }
@@ -348,7 +350,8 @@ func (a *app) closeMonitor() {
 
 // 从监控室打开一路：直接用这一路已解析的播放地址，不再重新解析房间；
 // 其余各路随离开监控室释放，返回监控室时重新连接。
-func (a *app) openMonitorRoom(c *ui.Context, room platforms.Room, frame ui.Rect) {
+func (a *app) openMonitorRoom(room platforms.Room, frame ui.Rect) {
+	c := ui.Current()
 	if !a.cardOpenAt.IsZero() {
 		return
 	}
@@ -371,7 +374,7 @@ func (a *app) openMonitorRoom(c *ui.Context, room platforms.Room, frame ui.Rect)
 	if bitmap != nil && !c.Preferences().ReduceMotion {
 		// 从格子的位置展开到播放页，展开期间先显示格子里的最后一帧。
 		a.returnFrame = bitmap
-		a.openFromCard(c, frame)
+		a.openFromCard(frame)
 	} else {
 		a.enterPlayerFromCard(false)
 	}
@@ -475,39 +478,56 @@ func (a *app) toggleMonitorImmersive(now time.Time) {
 	}
 }
 
-func (a *app) monitorLayer(c *ui.Context) {
+func (a *app) monitorLayer() {
 	// 返回时保留同一层，退出动效才能覆盖已经恢复的浏览页。
-	ui.Box(c.Key("monitor-layer")).Absolute().Fill().Clip().PassThrough().Children(func() {
-		if a.page == "monitor" {
-			width, _ := c.Size()
-			transition := ui.ElementTransition{Duration: 260 * time.Millisecond, Ease: ui.EaseInOut}
+	c := ui.Current()
+	ui.Box().Key("monitor-layer").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip)).PassThrough(true).Children(func() {
+		ui.Show(func() bool { a.mainView.revision.Get(); return a.page == "monitor" }, func() {
+			width, _ := viewSize(c)
+			transition := motionTransition{Duration: 260 * time.Millisecond, Ease: ui.EaseInOut}
 			if a.cardOpenAt.IsZero() {
-				transition.Exit = &ui.Motion{X: width, Opacity: 1}
+				transition.Exit = &motionPose{X: width, Opacity: 1}
 			}
-			page := ui.Box(c.Key("monitor-page")).Absolute().Fill().Transition(transition)
-			state := a.monitorState()
-			if state.Immersive {
-				page.HandleInput(func(event ui.InputEvent) bool {
-					if event.Kind != ui.InputPointerMove {
-						return false
+			page := ui.Box().Key("monitor-page").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).Style(transition.attributes())
+			page.Children(func() {
+				ui.DynamicOn(func() struct {
+					rev  uint64
+					size ui.Size
+				} {
+					return struct {
+						rev  uint64
+						size ui.Size
+					}{a.mainView.revision.Get(), c.Size().Get()}
+				}, func(_ struct {
+					rev  uint64
+					size ui.Size
+				}) {
+					state := a.monitorState()
+					if state.Immersive {
+						page.OnPointerMove(func(x, y float32) {
+							expired := !c.Now().Before(a.monitorControlsUntil)
+							a.monitorControlsUntil = c.Now().Add(watchControlsTimeout)
+							if expired && !a.monitorBarHeld {
+								redraw()
+							}
+						})
 					}
-					a.monitorControlsUntil = event.Time.Add(watchControlsTimeout)
-					return true
+					a.monitorView(page, state)
 				})
-			}
-			page.Children(func() { a.monitorView(c, page, state) })
-		}
+			})
+		})
 	})
 }
 
-func (a *app) monitorView(c *ui.Context, page ui.Element, state library.MonitorState) {
+func (a *app) monitorView(page ui.Element, state library.MonitorState) {
+	c := ui.Current()
 	rooms := a.monitorRooms()
-	width, height := c.Size()
+	width, height := viewSize(c)
 	target := float32(0)
 	if state.Immersive {
 		target = 1
 	}
-	progress := page.AnimateTo("immersive-layout", target, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseInOut})
+	progress := animatedValue("immersive-layout", target, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseInOut})
 	fullScreen := a.win != nil && a.win.IsFullScreen()
 	a.syncWatchWindowButtons(!fullScreen && (state.Immersive || progress > .005))
 	top := monitorToolbarHeight * (1 - progress)
@@ -521,14 +541,13 @@ func (a *app) monitorView(c *ui.Context, page ui.Element, state library.MonitorS
 	if a.surface != nil && a.cardOpenAt.IsZero() {
 		a.surface.Show(false)
 	}
-	background := ui.Hex("#111114")
+	background := style.Hex("#111114")
 	if len(rooms) == 0 {
 		background = colors(c.Theme()).bg
 	}
-	ui.Box(c.Key("monitor-canvas")).Absolute().Top(canvas.Y).Bottom(0).Left(0).Right(0).
-		Background(background).Clip().Children(func() {
+	ui.Box().Key("monitor-canvas").Style(style.Position(style.Absolute), style.Top(canvas.Y), style.Bottom(0), style.Left(0), style.Right(0), style.Background(background), style.Overflow(style.Clip)).Children(func() {
 		if len(rooms) == 0 {
-			emptyStateAction(c, iconMonitor, "监控室", "从关注中添加直播间，或将链接拖到这里。", "添加直播间", a.openQuickSearch)
+			emptyStateAction(iconMonitor, "监控室", "从关注中添加直播间，或将链接拖到这里。", "添加直播间", a.openQuickSearch)
 			return
 		}
 		drawRoom := func(room platforms.Room) {
@@ -537,7 +556,7 @@ func (a *app) monitorView(c *ui.Context, page ui.Element, state library.MonitorS
 			if a.monitorDrag.key == key {
 				frame = a.monitorDrag.frame
 			}
-			a.monitorTile(c, room, frame, canvas, state.Immersive)
+			a.monitorTile(room, frame, canvas, state.Immersive)
 		}
 		for i, room := range rooms {
 			if i != selected {
@@ -546,11 +565,12 @@ func (a *app) monitorView(c *ui.Context, page ui.Element, state library.MonitorS
 		}
 		drawRoom(rooms[selected])
 	})
-	a.monitorToolbar(c, len(rooms), state, progress, fullScreen)
+	a.monitorToolbar(len(rooms), state, progress, fullScreen)
 }
 
 // 顶栏只放影响整个监控室的操作；每一路的声音、弹幕和音量在各自画面上调整。
-func (a *app) monitorToolbar(c *ui.Context, roomCount int, state library.MonitorState, progress float32, fullScreen bool) {
+func (a *app) monitorToolbar(roomCount int, state library.MonitorState, progress float32, fullScreen bool) {
+	c := ui.Current()
 	p := colors(c.Theme())
 	dark := colors(ui.DarkTheme())
 	background := p.sidebar.Mix(watchControlsBackground, progress)
@@ -558,53 +578,56 @@ func (a *app) monitorToolbar(c *ui.Context, roomCount int, state library.Monitor
 	p.muted = p.muted.Mix(dark.muted, progress)
 	p.hover = p.hover.Mix(dark.hover, progress)
 	p.selected = p.selected.Mix(dark.selected, progress)
-	left := titlebarLeft(c)
+	left := titlebarLeft()
 	if fullScreen {
 		left = 12
 	}
 	inset := 12 * progress
-	bar := ui.Row(c.Key("monitor-toolbar")).Absolute().Top(transportBottom*progress).Left(inset).Right(inset).
-		Height(monitorToolbarHeight-6*progress).Padding(0, max(12+6*progress, titlebarRight(c, 12)-inset), 0, left+(18-left)*progress).
-		Gap(8).AlignItems(ui.Center).Radius(15*progress).Background(background).Border(progress, watchControlsBorder).
+	bar := ui.Row().Key("monitor-toolbar").Style(style.Position(style.Absolute), style.Top(transportBottom*progress), style.Left(inset), style.Right(inset), style.Height(monitorToolbarHeight-6*progress), style.Padding(0, max(12+6*progress, titlebarRight(12)-inset), 0, left+(18-left)*progress), style.Gap(8), style.Align(style.Center), style.Radius(15*progress), style.Background(background), style.BorderWidth(progress), style.BorderColor(watchControlsBorder)).
 		DragWindow().Label("监控室工具栏")
-	if state.Immersive && bar.Hovered() {
-		a.monitorControlsUntil = c.Now().Add(watchControlsTimeout)
-	}
+	bar.OnHover(func(over bool) {
+		a.monitorBarHeld = over
+		if !over && state.Immersive {
+			a.monitorControlsUntil = c.Now().Add(watchControlsTimeout)
+			c.After(watchControlsTimeout, a.refreshUI)
+		}
+	})
 	var target float32
-	if !state.Immersive || roomCount == 0 || a.quick.open || c.Now().Before(a.monitorControlsUntil) {
+	if !state.Immersive || roomCount == 0 || a.monitorBarHeld || a.quick.open || c.Now().Before(a.monitorControlsUntil) {
 		target = 1
 	}
-	opacity := bar.Animate("opacity", target, 160*time.Millisecond)
+	opacity := target
 	keepVisible := func(button ui.Element) ui.Element {
 		if state.Immersive && button.FocusVisible() {
 			a.monitorControlsUntil = c.Now().Add(watchControlsTimeout)
 		}
 		return button
 	}
-	bar.Opacity(opacity).Hidden(opacity < .005).Children(func() {
+	bar.Style(ui.LiveOpacity(opacity)).Hidden(opacity < .005).Children(func() {
 		backLabel := "退出监控室 · Esc"
 		if state.Immersive || fullScreen {
 			backLabel = "退出监控室"
 		}
-		if keepVisible(paletteIconButton(c.Key("monitor-exit"), p, iconBack, backLabel)).Clicked() {
+		keepVisible(paletteIconButton(p, iconBack, backLabel)).OnClick(func() {
+			defer redraw()
 			a.closeMonitor()
-		}
-		ui.Text(c, "监控室").FontSize(14).FontWeight(600).TextColor(p.text).Shrink(0)
+		})
+		ui.Text("监控室").Style(style.FontSize(14), style.FontWeight(600), style.TextColor(p.text), style.NoShrink(true))
 		if roomCount > 0 {
-			ui.Text(c, strconv.Itoa(roomCount)+" / "+strconv.Itoa(monitorMaxRooms)).FontSize(11).TextColor(p.muted).Shrink(0)
+			ui.Text(strconv.Itoa(roomCount)+" / "+strconv.Itoa(monitorMaxRooms)).Style(style.FontSize(11), style.TextColor(p.muted), style.NoShrink(true))
 		}
-		ui.Box(c).Grow(1)
+		ui.Box().Style(style.Grow(1))
 		label := monitorArrangementLabel(state.Arrange)
 		if len(state.Layout) != 0 {
 			label = "自由布局"
 		}
-		arrange := keepVisible(ui.ButtonBase(c.Key("monitor-arrange")).Height(30).PaddingX(9).Gap(6).AlignItems(ui.Center).Radius(7).
+		arrange := keepVisible(ui.ButtonBase().Key("monitor-arrange").Style(style.Height(30), style.Padding(0, 9, 0, 9), style.Gap(6), style.Align(style.Center), style.Radius(7)).
 			Label("监控室布局").Tooltip("选择固定排列；拖动画面可自由摆放").Disabled(roomCount == 0))
 		buttonFeedback(arrange, p)
 		arrange.Children(func() {
-			ui.Icon(c, iconMonitor).Size(14, 14).Shrink(0).TextColor(p.muted)
-			ui.Text(c, label).SingleLine().FontSize(11.5).TextColor(p.text)
-			ui.Icon(c, iconChevronDown).Size(11, 11).Shrink(0).TextColor(p.muted)
+			ui.Icon(iconMonitor).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(p.muted))
+			ui.Text(label).Style(style.SingleLine(true), style.FontSize(11.5), style.TextColor(p.text))
+			ui.Icon(iconChevronDown).Style(style.Width(11), style.Height(11), style.NoShrink(true), style.TextColor(p.muted))
 		})
 		arrange.Menu(func(m *ui.Menu) {
 			if len(state.Layout) != 0 {
@@ -612,41 +635,47 @@ func (a *app) monitorToolbar(c *ui.Context, roomCount int, state library.Monitor
 				m.Separator()
 			}
 			for _, item := range monitorArrangements {
-				if m.Item(item.label).Radio(len(state.Layout) == 0 && state.Arrange == item.id).Chosen() {
+				m.Item(item.label).Radio(len(state.Layout) == 0 && state.Arrange == item.id).OnClick(func() {
+					defer redraw()
 					a.setMonitorArrangement(item.id)
-				}
+				})
 			}
 		})
-		add := keepVisible(ui.ButtonBase(c.Key("monitor-add")).Height(30).PaddingX(13).Center().Radius(7).
-			Border(1, c.Theme().Border.Mix(watchControlsBorder, progress)).Label("添加直播间").Disabled(roomCount >= monitorMaxRooms))
+		add := keepVisible(ui.ButtonBase().Key("monitor-add").Style(style.Height(30), style.Padding(0, 13, 0, 13), style.Align(style.Center), style.Justify(style.Center), style.Radius(7), style.BorderWidth(1), style.BorderColor(c.Theme().Border.Mix(watchControlsBorder, progress))).Label("添加直播间").Disabled(roomCount >= monitorMaxRooms))
 		buttonFeedback(add, p)
-		add.Children(func() { ui.Text(c, "添加直播间").SingleLine().FontSize(12).FontWeight(500).TextColor(p.text) })
-		if add.Clicked() {
+		add.Children(func() {
+			ui.Text("添加直播间").Style(style.SingleLine(true), style.FontSize(12), style.FontWeight(500), style.TextColor(p.text))
+		})
+		add.OnClick(func() {
+			defer redraw()
 			a.openQuickSearch()
-		}
+		})
 		if len(state.Audible) > 0 {
-			if keepVisible(paletteIconButton(c.Key("monitor-mute-all"), p, iconMuted, "全部静音")).Clicked() {
+			keepVisible(paletteIconButton(p, iconMuted, "全部静音")).OnClick(func() {
+				defer redraw()
 				a.muteAllMonitorAudio()
-			}
+			})
 		}
-		if keepVisible(paletteIconButton(c.Key("monitor-immersive"), p, iconImmersive, "沉浸式观看 · T", state.Immersive).
-			Role(ui.RoleToggleButton).Checked(state.Immersive)).Clicked() {
+		keepVisible(paletteIconButton(p, iconImmersive, "沉浸式观看 · T", state.Immersive).Role(ui.RoleToggleButton).Checked(state.Immersive)).OnClick(func() {
+			defer redraw()
 			a.toggleMonitorImmersive(c.Now())
-		}
+		})
 		icon, label := iconFullscreen, "全屏显示监控室"
 		if fullScreen {
 			icon, label = iconExitFullscreen, "退出全屏"
 		}
-		if keepVisible(paletteIconButton(c.Key("monitor-fullscreen"), p, icon, label).Disabled(a.win == nil)).Clicked() {
+		keepVisible(paletteIconButton(p, icon, label).Disabled(a.win == nil)).OnClick(func() {
+			defer redraw()
 			a.win.ToggleFullScreen()
-		}
+		})
 	})
-	if remaining := a.monitorControlsUntil.Sub(c.Now()); state.Immersive && remaining > 0 {
-		c.After(remaining)
+	if remaining := a.monitorControlsUntil.Sub(c.Now()); state.Immersive && !a.monitorBarHeld && remaining > 0 {
+		schedule(c, remaining)
 	}
 }
 
-func (a *app) monitorTile(c *ui.Context, room platforms.Room, frame, canvas ui.Rect, immersive bool) {
+func (a *app) monitorTile(room platforms.Room, frame, canvas ui.Rect, immersive bool) {
+	c := ui.Current()
 	key := roomKey(room)
 	viewer := a.monitorViewer(key)
 	ready := viewer != nil && !viewer.waitingForVideo()
@@ -655,34 +684,38 @@ func (a *app) monitorTile(c *ui.Context, room platforms.Room, frame, canvas ui.R
 		name = a.displayRoomName(viewer.targetRoom)
 	}
 	selected := key == a.monitorSelected
-	tile := ui.Box(c.Key("monitor:"+key)).Absolute().Left(frame.X-canvas.X).Top(frame.Y-canvas.Y).Size(frame.W, frame.H).Clip().
-		Background(ui.Hex("#0b0b0e")).Label("监控画面 " + a.displayRoomName(room))
-	hovered := tile.Hovered() && (!immersive || c.Now().Before(a.monitorControlsUntil))
-	if tile.Clicked() {
+	tile := ui.Box().Key("monitor:"+key).Style(style.Position(style.Absolute), style.Left(frame.X-canvas.X), style.Top(frame.Y-canvas.Y), style.Width(frame.W), style.Height(frame.H), style.Overflow(style.Clip), style.Background(style.Hex("#0b0b0e"))).Label("监控画面 " + a.displayRoomName(room))
+	hovered := ui.NewSignal(false)
+	tile.OnHover(hovered.Set)
+	tile.OnClick(func() {
+
+		defer redraw()
 		a.monitorSelected = key
-	}
-	if tile.DoubleClicked() {
-		a.openMonitorRoom(c, room, frame)
-	}
+	})
+	doubleClick(tile, func() {
+		a.openMonitorRoom(room, frame)
+	})
 	tile.ContextMenu(func(m *ui.Menu) {
 		label := "开启此路声音"
 		if a.monitorAudioEnabled(key) {
 			label = "关闭此路声音"
 		}
-		if m.Item(label).Chosen() {
+		m.Item(label).OnClick(func() {
+			defer redraw()
 			a.toggleMonitorAudio(key)
-		}
-		if m.Item("仅听此路声音").Chosen() {
+		})
+		m.Item("仅听此路声音").OnClick(func() {
+			defer redraw()
 			a.soloMonitorAudio(key)
-		}
-		a.monitorRoomMenu(c, m, room, viewer, frame)
+		})
+		a.monitorRoomMenu(m, room, viewer, frame)
 	})
 	tile.Children(func() {
 		if viewer != nil {
 			viewer.takeVideoFrame()
 			if ready && viewer.videoBitmap != nil {
-				ui.Image(c, viewer.videoBitmap).Absolute().Fill().Fit(ui.Contain).PassThrough()
-				viewer.barrageView(c, frame.W, frame.H)
+				ui.Image(viewer.videoBitmap).Fit(ui.Contain).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true)
+				viewer.barrageView(frame.W, frame.H)
 			}
 		}
 		if !ready {
@@ -690,119 +723,113 @@ func (a *app) monitorTile(c *ui.Context, room platforms.Room, frame, canvas ui.R
 			if viewer != nil && viewer.status != "" {
 				status = viewer.status
 			}
-			ui.Column(c).Fill().Center().Padding(12).Gap(7).Children(func() {
-				ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-				ui.Text(c, status).FontSize(11).TextColor(ui.RGBA(255, 255, 255, .72)).MaxLines(2)
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(12), style.Gap(7)).Children(func() {
+				ui.Text(name).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.RGB(255, 255, 255)), style.SingleLine(true))
+				ui.Text(status).Style(style.FontSize(11), style.TextColor(style.RGBA(255, 255, 255, .72)), style.MaxLines(2))
 			})
 		}
 		audible := a.monitorAudioEnabled(key)
 		if audible {
 			// 出声的画面常驻标签，不用悬停也能看出哪几路在响以及对应主播。
-			ui.Row(c.Key("audible")).Absolute().Top(8).Left(8).Height(24).PaddingX(8).Gap(5).Radius(12).AlignItems(ui.Center).
-				Background(ui.RGBA(15, 15, 18, .72)).Label(name + " 正在出声").Children(func() {
-				ui.Icon(c, iconVolume).Size(12, 12).TextColor(ui.RGB(255, 255, 255))
+			ui.Row().Key("audible").Style(style.Position(style.Absolute), style.Top(8), style.Left(8), style.Height(24), style.Padding(0, 8, 0, 8), style.Gap(5), style.Radius(12), style.Align(style.Center), style.Background(style.RGBA(15, 15, 18, .72))).Label(name + " 正在出声").Children(func() {
+				ui.Icon(iconVolume).Style(style.Width(12), style.Height(12), style.TextColor(style.RGB(255, 255, 255)))
 				if !immersive && frame.W >= 220 {
-					ui.Text(c, name).SingleLine().MaxWidth(min(132, frame.W-64)).FontSize(10.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, .92))
+					ui.Text(name).Style(style.SingleLine(true), style.MaxWidth(min(132, frame.W-64)), style.FontSize(10.5), style.FontWeight(500), style.TextColor(style.RGBA(255, 255, 255, .92)))
 				}
 			})
 		} else if !immersive && ready && frame.W >= 220 {
-			ui.Row(c.Key("badge")).Absolute().Top(8).Left(8).Height(22).PaddingX(8).Radius(11).AlignItems(ui.Center).
-				Background(ui.RGBA(15, 15, 18, .54)).PassThrough().Role(ui.RoleNone).Children(func() {
-				ui.Text(c, name).SingleLine().MaxWidth(min(132, frame.W-48)).FontSize(10.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, .78))
+			ui.Row().Key("badge").Style(style.Position(style.Absolute), style.Top(8), style.Left(8), style.Height(22), style.Padding(0, 8, 0, 8), style.Radius(11), style.Align(style.Center), style.Background(style.RGBA(15, 15, 18, .54))).PassThrough(true).Role(ui.RoleNone).Children(func() {
+				ui.Text(name).Style(style.SingleLine(true), style.MaxWidth(min(132, frame.W-48)), style.FontSize(10.5), style.FontWeight(500), style.TextColor(style.RGBA(255, 255, 255, .78)))
 			})
 		}
-		opacity := float32(0)
-		if hovered || !ready || a.monitorDrag.key == key || a.monitorVolumeRoom == key {
-			opacity = 1
-		}
-		a.monitorTileControls(c, room, viewer, name, frame, canvas, opacity, immersive)
+		a.monitorTileControls(room, viewer, name, frame, canvas, func() bool {
+			return !ready || a.monitorDrag.key == key || a.monitorVolumeRoom == key || hovered.Get() && (!immersive || c.Now().Before(a.monitorControlsUntil))
+		}, immersive)
 		if selected {
 			ink := colors(c.Theme()).accent
-			ui.Box(c.Key("selected")).Absolute().Fill().PassThrough().Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Stroke(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, ink, 0, 2)
+			ui.Box().Key("selected").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, ink, 2, 0)
 			})
 		} else {
-			ui.Box(c.Key("divider")).Absolute().Fill().PassThrough().Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Stroke(ui.Rect{X: r.X + .25, Y: r.Y + .25, W: r.W - .5, H: r.H - .5}, ui.RGBA(255, 255, 255, .09), 0, .5)
+			ui.Box().Key("divider").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Border(ui.Rect{X: r.X + .25, Y: r.Y + .25, W: r.W - .5, H: r.H - .5}, style.RGBA(255, 255, 255, .09), .5, 0)
 			})
 		}
 	})
 	if viewer != nil && viewer.player != nil && !viewer.closing {
-		_, height := c.Size()
+		_, height := viewSize(c)
 		if !viewer.surface.SetBounds(float64(frame.X), float64(frame.Y), float64(frame.W), float64(frame.H), float64(height)) {
-			c.After(12 * time.Millisecond)
+			schedule(c, 12*time.Millisecond)
 		}
 		viewer.surface.Show(viewer.surfaceShouldShow())
 	}
 }
 
-func (a *app) monitorTileControls(c *ui.Context, room platforms.Room, viewer *app, name string, frame, canvas ui.Rect, target float32, immersive bool) {
+func (a *app) monitorTileControls(room platforms.Room, viewer *app, name string, frame, canvas ui.Rect, shown func() bool, immersive bool) {
+	c := ui.Current()
 	key := roomKey(room)
-	ink := ui.RGBA(255, 255, 255, .84)
-	bar := ui.Row(c.Key("monitor-controls")).Absolute().Left(6).Right(6).Bottom(6).Height(32).PaddingX(4).
-		Gap(2).AlignItems(ui.Center).Radius(8).Background(watchControlsBackground)
-	if immersive && bar.Hovered() {
-		a.monitorControlsUntil = c.Now().Add(watchControlsTimeout)
-		target = 1
-	}
-	opacity := bar.Animate("opacity", target, 140*time.Millisecond)
-	bar.Opacity(opacity).Hidden(opacity < .005).Children(func() {
-		move := ui.Row(c.Key("move")).Grow(1).MinWidth(0).FillHeight().PaddingX(5).Gap(4).AlignItems(ui.Center).
-			Cursor(ui.CursorMove).Label("移动 " + a.displayRoomName(room)).Tooltip("拖动移动画面")
-		a.dragMonitorTile(c, move, key, frame, canvas, false)
+	ink := style.RGBA(255, 255, 255, .84)
+	bar := ui.Row().Key("monitor-controls").Style(style.Position(style.Absolute), style.Left(6), style.Right(6), style.Bottom(6), style.Height(32), style.Padding(0, 4, 0, 4), style.Gap(2), style.Align(style.Center), style.Radius(8), style.Background(watchControlsBackground))
+	bar.OnPointerMove(func(x, y float32) { a.monitorControlsUntil = c.Now().Add(watchControlsTimeout) })
+	bar.Hidden(func() bool { return !shown() }).Children(func() {
+		move := ui.Row().Key("move").Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Padding(0, 5, 0, 5), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorMove)).Label("移动 " + a.displayRoomName(room)).Tooltip("拖动移动画面")
+		a.dragMonitorTile(move, key, frame, canvas, false)
 		move.Children(func() {
-			ui.Icon(c, iconGrip).Size(12, 12).Shrink(0).TextColor(ui.RGBA(255, 255, 255, .48)).PassThrough()
-			ui.Text(c, name).SingleLine().FontSize(11).FontWeight(550).TextColor(ink).PassThrough()
+			ui.Icon(iconGrip).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(style.RGBA(255, 255, 255, .48))).PassThrough(true)
+			ui.Text(name).Style(style.SingleLine(true), style.FontSize(11), style.FontWeight(550), style.TextColor(ink)).PassThrough(true)
 		})
 		playIcon, playLabel := iconPause, "暂停此路"
 		if viewer != nil && viewer.stats.Paused {
 			playIcon, playLabel = iconPlay, "继续此路"
 		}
-		if a.mediaButton(c.Key("pause"), playIcon, playLabel).Size(26, 26).Disabled(viewer == nil || !viewer.shown).Clicked() {
+		a.mediaButton(playIcon, playLabel).Style(style.Width(26), style.Height(26)).Disabled(viewer == nil || !viewer.shown).OnClick(func() {
+			defer redraw()
 			a.monitorSelected = key
 			viewer.togglePause()
-		}
+		})
 		audible := a.monitorAudioEnabled(key)
 		soundIcon, soundLabel := iconMuted, "开启此路声音"
 		if audible {
 			soundIcon, soundLabel = iconVolume, "关闭此路声音"
 		}
-		if a.mediaButton(c.Key("sound"), soundIcon, soundLabel+" · "+name, audible).Size(26, 26).Clicked() {
+		a.mediaButton(soundIcon, soundLabel+" · "+name, audible).Style(style.Width(26), style.Height(26)).OnClick(func() {
+			defer redraw()
 			a.toggleMonitorAudio(key)
-		}
+		})
 		if audible && frame.W >= 360 {
-			a.monitorVolumeSlider(c.Key("volume"), key, name, 64)
+			a.monitorVolumeSlider(key, name, 64)
 		}
 		danmaku := a.monitorState().Settings[key].Danmaku
 		danmakuIcon, danmakuLabel := iconDanmakuOff, "开启此路弹幕"
 		if danmaku {
 			danmakuIcon, danmakuLabel = iconDanmaku, "关闭此路弹幕"
 		}
-		danmakuButton := a.mediaButton(c.Key("danmaku"), danmakuIcon, danmakuLabel+" · "+name, danmaku).
-			Size(26, 26).Disabled(room.Platform == platforms.FLive)
+		danmakuButton := a.mediaButton(danmakuIcon, danmakuLabel+" · "+name, danmaku).
+			Style(style.Width(26), style.Height(26)).Disabled(room.Platform == platforms.FLive)
 		if danmaku && viewer != nil && viewer.chatStatus != "" {
 			danmakuButton.Tooltip(danmakuLabel + " · " + viewer.chatStatus)
 		}
-		if danmakuButton.Clicked() {
+		danmakuButton.OnClick(func() {
+			defer redraw()
 			a.toggleMonitorDanmaku(key)
-		}
-		more := a.mediaButton(c.Key("more"), iconMore, "直播间操作 · "+name).Size(26, 26)
+		})
+		more := a.mediaButton(iconMore, "直播间操作 · "+name).Style(style.Width(26), style.Height(26))
 		more.Menu(func(m *ui.Menu) {
-			a.monitorRoomMenu(c, m, room, viewer, frame)
+			a.monitorRoomMenu(m, room, viewer, frame)
 		})
 		if a.monitorVolumeRoom == key {
 			open := true
-			a.mediaPopover(c.Key("volume-popover"), more, &open, 190, func() {
-				ui.Text(c, name).FontSize(12).FontWeight(600).SingleLine()
-				a.monitorVolumeSlider(c, key, name, 162)
+			a.mediaPopover(more, &open, 190, func() {
+				ui.Text(name).Style(style.FontSize(12), style.FontWeight(600), style.SingleLine(true))
+				a.monitorVolumeSlider(key, name, 162)
 			})
 			if !open {
 				a.monitorVolumeRoom = ""
 			}
 		}
-		resize := ui.Box(c.Key("resize")).Size(22, 26).Center().Cursor(ui.CursorResizeNWSE).
+		resize := ui.Box().Key("resize").Style(style.Width(22), style.Height(26), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorResizeNWSE)).
 			Label("缩放 " + a.displayRoomName(room)).Tooltip("拖动调整画面大小")
-		a.dragMonitorTile(c, resize, key, frame, canvas, true)
+		a.dragMonitorTile(resize, key, frame, canvas, true)
 		resize.Draw(func(p *ui.Painter, r ui.Rect) {
 			var path ui.Path
 			x, y := r.X+6, r.Y+7
@@ -812,22 +839,25 @@ func (a *app) monitorTileControls(c *ui.Context, room platforms.Room, viewer *ap
 	})
 }
 
-func (a *app) monitorVolumeSlider(c *ui.Context, key, name string, width float32) {
+func (a *app) monitorVolumeSlider(key, name string, width float32) {
 	volume := a.monitorVolume(key)
-	if ui.Slider(c, &volume, 0, 100).Width(width).Label("调整 " + name + " 的音量").Changed() {
+	sliderValue(&volume, 0, 100).Style(style.Width(width)).Label("调整 " + name + " 的音量").OnChange(func() {
 		a.setMonitorVolume(key, volume)
-	}
+	})
 }
 
-func (a *app) monitorRoomMenu(c *ui.Context, m *ui.Menu, room platforms.Room, viewer *app, frame ui.Rect) {
+func (a *app) monitorRoomMenu(m *ui.Menu, room platforms.Room, viewer *app, frame ui.Rect) {
 	key := roomKey(room)
-	if m.Item("调整音量").Chosen() {
+	m.Item("调整音量").OnClick(func() {
+		defer redraw()
 		a.monitorVolumeRoom = key
-	}
-	if m.Item("打开直播间").Disabled(a.player == nil).Chosen() {
-		a.openMonitorRoom(c, room, frame)
-	}
-	if m.Item("重新连接此路").Disabled(viewer == nil || viewer.busy).Chosen() {
+	})
+	m.Item("打开直播间").Disabled(a.player == nil).OnClick(func() {
+		defer redraw()
+		a.openMonitorRoom(room, frame)
+	})
+	m.Item("重新连接此路").Disabled(viewer == nil || viewer.busy).OnClick(func() {
+		defer redraw()
 		if viewer.player == nil {
 			a.retireMonitorViewer(viewer)
 		} else if viewer.stream != nil {
@@ -835,9 +865,10 @@ func (a *app) monitorRoomMenu(c *ui.Context, m *ui.Menu, room platforms.Room, vi
 		} else {
 			viewer.playRoomHere(room)
 		}
-	}
+	})
 	m.Separator()
-	if m.Item("移出监控室").Chosen() {
+	m.Item("移出监控室").OnClick(func() {
+		defer redraw()
 		a.removeMonitorRoom(key)
-	}
+	})
 }

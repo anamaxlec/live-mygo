@@ -1,10 +1,12 @@
 # MyGo 技术参考
 
-项目锁定 `github.com/egoist/mygo v0.11.1`。本目录的 [mygo/](mygo/README.md) 保留提交 `b02f13981d96` 的历史文档快照与 [MIT 许可证](mygo/MYGO-LICENSE)。核对当前 API 和行为时使用 [v0.11.1 源码与文档](https://github.com/egoist/mygo/tree/v0.11.1)。
+项目锁定 `github.com/egoist/mygo v1.0.0-beta.14`。本目录的 [mygo/](mygo/README.md) 保留提交 `b02f13981d96` 的历史文档快照与 [MIT 许可证](mygo/MYGO-LICENSE)。核对当前 API 和行为时使用 [v1.0.0-beta.14 源码与文档](https://github.com/egoist/mygo/tree/v1.0.0-beta.14)。
 
-[v0.11.1 发布说明](https://github.com/egoist/mygo/releases/tag/v0.11.1) · [在线文档](https://mygo.egoist.dev/)
+[v1.0.0-beta.14 发布说明](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14) · [在线文档](https://mygo.egoist.dev/)
 
-处理 Windows 适配时先看这些内容：
+桌面 UI 已迁移到 [1.0 的保留模式和信号 API](https://github.com/egoist/mygo/blob/v1.0.0-beta.14/docs/ui/migration.md)。窗口通过 `mountView` 跟踪尺寸、主题和页面更新，输入、弹窗和封面加载使用局部信号。旧版文档中的 `ui.Context` 参数和样式链不再适用。
+
+以下历史文档可用于定位 Windows 适配的概念。具体接口以锁定版本为准。
 
 - [窗口](mygo/windows.md)和[原生 UI 窗口](mygo/ui/windows.md)：标题栏安全区、透明背景、窗口控制、全屏与系统材质。
 - [布局](mygo/ui/layout.md)和[输入](mygo/ui/input.md)：控件尺寸、焦点、键盘快捷键；`ui.Cmd` 在 Windows 上对应 Ctrl。

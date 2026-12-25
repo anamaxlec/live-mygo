@@ -8,6 +8,7 @@ func (a *app) startSystemPicture() (systemPictureInPicture, error) {
 	var picture *player.PictureInPicture
 	picture, err := player.StartPictureInPicture(a.surface, a.win.NativeHandle(), a.stats.Paused, func(event player.PictureInPictureEvent) {
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.closing || a.systemPicture != picture {
 				return
 			}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -24,14 +25,16 @@ import (
 	"live-mygo/internal/platforms"
 )
 
-func (a *app) view(c *ui.Context) {
+func (a *app) view() { mountView(&a.mainView, a.renderDesktop); a.monitorLayer(); a.quickSearchView() }
+func (a *app) renderDesktop() {
+	c := ui.Current()
 	if a.pendingPage != "" {
 		page := a.pendingPage
 		a.pendingPage = ""
 		a.openPage(page)
 	}
-	a.acceptLiveLinkDrop(c)
-	a.advanceCardOpen(c)
+	a.acceptLiveLinkDrop()
+	a.advanceCardOpen()
 	if a.page != a.builtPage {
 		switch a.page {
 		case "player":
@@ -55,18 +58,18 @@ func (a *app) view(c *ui.Context) {
 		_ = mygo.App.Dock.SetIcon(png)
 		_ = a.win.SetIcon(png)
 	}
-	a.applyTheme(c)
-	defer a.quickSearchView(c)
-	defer a.favoriteEditorView(c)
+	a.applyTheme()
+
+	defer a.favoriteEditorView()
 	defer func() {
 		if a.toast != "" {
 			c.Toast(a.toast)
 			a.toast = ""
 		}
 	}()
-	defer a.monitorLayer(c)
+
 	if a.page == "welcome" {
-		a.welcomeView(c)
+		a.welcomeView()
 		return
 	}
 	fullScreen := a.page == "player" && a.win != nil && a.win.IsFullScreen()
@@ -77,34 +80,36 @@ func (a *app) view(c *ui.Context) {
 		c.SetTheme(ui.DarkTheme())
 	}
 	p := colors(c.Theme())
-	if c.Vibrancy() || a.page == "player" || a.page == "monitor" {
-		c.Root().Background(ui.Transparent)
+	if c.Vibrancy().Get() || a.page == "player" || a.page == "monitor" {
+		c.Root().Style(s.Background(s.Transparent))
 	}
 	if a.page != "player" && (a.returnShrink || !a.cardOpenAt.IsZero()) {
 		// 浏览页在变形层下方，盖住还在交接的原生视频层。
-		c.Root().Background(p.sidebar)
+		c.Root().Style(s.Background(p.sidebar))
 	}
-	c.OnShortcut(ui.Cmd, ui.KeyF, func() {
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 		if a.page == "player" || a.page == "monitor" {
 			a.openQuickSearch()
 		} else {
-			a.searchHandle.Focus(c)
+			a.searchHandle.Focus()
 		}
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyL, a.openQuickSearch)
-	c.OnShortcut(ui.Cmd, ui.KeyK, a.openQuickSearch)
-	c.OnShortcut(ui.Cmd, ui.KeyComma, func() { a.settingsWindow(0) })
-	c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.win.Close() })
-	c.OnShortcut(fullscreenModifiers, fullscreenKey, func() {
+	ui.Shortcut(ui.Cmd, ui.KeyL, func() { a.openQuickSearch() })
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.openQuickSearch() })
+	ui.Shortcut(ui.Cmd, ui.KeyComma, func() { defer redraw(); a.settingsWindow(0) })
+	ui.Shortcut(ui.Cmd, ui.KeyW, func() { defer redraw(); a.win.Close() })
+	ui.Shortcut(fullscreenModifiers, fullscreenKey, func() {
+		defer redraw()
 		if a.win != nil && (a.page == "player" || a.page == "monitor") {
 			a.win.ToggleFullScreen()
 		}
 	})
 	for i, page := range []string{"home", "favorites", "history", "monitor"} {
 		target := page
-		c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { a.openPage(target) })
+		ui.Shortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { defer redraw(); a.openPage(target) })
 	}
-	c.OnShortcut(ui.Cmd, ui.KeyR, func() {
+	ui.Shortcut(ui.Cmd, ui.KeyR, func() {
+		defer redraw()
 		if a.page == "player" {
 			viewer.reloadStream()
 		} else if a.page == "favorites" {
@@ -114,17 +119,23 @@ func (a *app) view(c *ui.Context) {
 		}
 	})
 	openingRoom := a.page != "player" && !a.cardOpenAt.IsZero()
-	if !a.searchHandle.Focused(c) && a.page == "player" {
-		c.OnShortcut(0, ui.KeySpace, viewer.togglePause)
-		c.OnShortcut(0, ui.KeyK, func() { viewer.revealControls(); viewer.focusControls = true; viewer.controlsKeyboard = true })
-		c.OnShortcut(0, ui.KeyM, viewer.toggleMute)
-		c.OnShortcut(0, ui.KeyD, func() { viewer.toggleBarrage(); viewer.revealControls() })
+	if !a.searchHandle.Focused() && a.page == "player" {
+		ui.Shortcut(0, ui.KeySpace, viewer.togglePause)
+		ui.Shortcut(0, ui.KeyK, func() {
+			defer redraw()
+			viewer.revealControls()
+			viewer.focusControls = true
+			viewer.controlsKeyboard = true
+		})
+		ui.Shortcut(0, ui.KeyM, viewer.toggleMute)
+		ui.Shortcut(0, ui.KeyD, func() { defer redraw(); viewer.toggleBarrage(); viewer.revealControls() })
 		if !a.quick.open && !a.companion && !fullScreen {
-			c.OnShortcut(0, ui.KeyT, a.toggleImmersive)
+			ui.Shortcut(0, ui.KeyT, a.toggleImmersive)
 		}
 	}
-	if openingRoom || !a.searchHandle.Focused(c) && a.page == "player" {
-		c.OnShortcut(0, ui.KeyEscape, func() {
+	if openingRoom || !a.searchHandle.Focused() && a.page == "player" {
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			defer redraw()
 			if a.companion {
 				a.toggleCompanion()
 				return
@@ -137,15 +148,16 @@ func (a *app) view(c *ui.Context) {
 			} else if a.immersive {
 				a.toggleImmersive()
 			} else {
-				a.backToBrowse(c)
+				a.backToBrowse()
 			}
 		})
 	}
 	if a.page == "monitor" {
 		if !a.quick.open && !openingRoom && a.monitorVolumeRoom == "" {
 			now := c.Now()
-			c.OnShortcut(0, ui.KeyT, func() { a.toggleMonitorImmersive(now) })
-			c.OnShortcut(0, ui.KeyEscape, func() {
+			ui.Shortcut(0, ui.KeyT, func() { defer redraw(); a.toggleMonitorImmersive(now) })
+			ui.Shortcut(0, ui.KeyEscape, func() {
+				defer redraw()
 				if a.win != nil && a.win.IsFullScreen() {
 					a.win.SetFullScreen(false)
 				} else if a.monitorState().Immersive {
@@ -155,20 +167,20 @@ func (a *app) view(c *ui.Context) {
 				}
 			})
 		}
-		a.cardOpenView(c)
+		a.cardOpenView()
 		return
 	}
 	if a.companion {
-		a.companionView(c)
+		a.companionView()
 		return
 	}
 	if fullScreen {
 		a.navMeasured = true
 		a.navWidth = 0
-		a.contentView(c, 0)
+		a.contentView(0)
 		return
 	}
-	desktop := ui.Row(c.Key("desktop-layout")).Fill().AlignItems(ui.Stretch)
+	desktop := ui.Row().Key("desktop-layout").Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
 	target := sidebarWidth
 	if a.focusMode {
 		target = 0
@@ -181,172 +193,176 @@ func (a *app) view(c *ui.Context) {
 		// 浏览页同样滑出侧栏，而不是瞬间切换宽度。
 		duration = 200 * time.Millisecond
 	}
-	a.navWidth = desktop.AnimateTo(fmt.Sprintf("navigation-width-%d", a.navReturn), target, ui.Animation{Duration: duration, Ease: ui.EaseInOut})
+	a.navWidth = animatedValue(fmt.Sprintf("navigation-width-%d", a.navReturn), target, ui.Animation{Duration: duration, Ease: ui.EaseInOut})
 	a.navMeasured = true
 	header := a.watchHeaderTarget()
 	if a.builtPage == "player" && !c.Preferences().ReduceMotion {
-		header = desktop.AnimateTo("watch-header", header, ui.Animation{Duration: 170 * time.Millisecond, Ease: ui.EaseInOut})
+		header = animatedValue("watch-header", header, ui.Animation{Duration: 170 * time.Millisecond, Ease: ui.EaseInOut})
 	}
 	if a.builtPage == "player" {
 		// 侧栏展开时左上角留给系统窗口按钮，收起后才给沉浸顶栏让位。
 		a.syncWatchWindowButtons((a.immersive || header < watchHeaderHeight-.1) && a.navWidth < sidebarWidth*.5)
 	}
 	desktop.Children(func() {
-		a.desktopSidebar(c, a.navWidth, p)
+		a.desktopSidebar(a.navWidth, p)
 		edge := float32(0)
 		if a.navWidth > .1 && a.builtPage != "player" {
 			edge = 1
 		}
-		content := ui.Box(c.Key("content")).Grow(1).MinWidth(0).BorderWidth(0, 0, 0, edge).BorderColor(p.line)
+		content := ui.Box().Key("content").Style(s.Grow(1), s.MinWidth(0), s.BorderColor(p.line), s.BorderWidth(0, 0, 0, edge))
 		if a.builtPage != "player" {
-			content.Background(p.bg)
+			content.Style(s.Background(p.bg))
 		}
 		content.Children(func() {
 			if a.builtPage == "player" {
-				a.contentView(c, header)
+				a.contentView(header)
 			} else {
 				if a.surface != nil && a.cardOpenAt.IsZero() {
 					a.surface.Show(a.surfaceShouldShow())
 				}
-				enter := &ui.Motion{Opacity: .25}
+				enter := &motionPose{Opacity: .25}
 				if a.skipBrowseEnterPage == a.page {
 					// 返回页在同帧多次布局中都直接显示，避免首帧淡入。
 					enter = nil
 				}
-				ui.Box(c.Key("browse-page:" + a.page)).Fill().Transition(ui.ElementTransition{Duration: 180 * time.Millisecond, Ease: ui.EaseOut, Colors: true, Enter: enter}).Children(func() { a.browseView(c) })
+				ui.Box().Key("browse-page:"+a.page).Style(s.Width(s.Fill), s.Height(s.Fill)).Style(motionTransition{Duration: 180 * time.Millisecond, Ease: ui.EaseOut, Colors: true, Enter: enter}.attributes()).Children(func() { a.browseView() })
 			}
 		})
 	})
 	if a.builtPage == "player" && header > .1 {
 		// 标题栏跨过侧栏边界，导航按钮放在标题左侧，不挤占播放器的对齐线。
-		ui.Box(c.Key("watch-header-overlay")).Absolute().Left(0).Right(0).Top(0).Height(header).Clip().Children(func() {
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(watchHeaderHeight).Children(func() { a.watchHeader(c) })
+		ui.Box().Key("watch-header-overlay").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(header), s.Overflow(s.Clip)).Children(func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(watchHeaderHeight)).Children(func() { a.watchHeader() })
 		})
 	}
 	if a.builtPage != "player" {
-		if iconButton(c.Key("browse-sidebar"), iconSidebar, "显示 / 隐藏导航侧栏").Absolute().Left(browseSidebarLeft(c)).Top((watchHeaderHeight - 30) / 2).Clicked() {
+		iconButton(iconSidebar, "显示 / 隐藏导航侧栏").Style(s.Position(s.Absolute), s.Left(browseSidebarLeft()), s.Top((watchHeaderHeight-30)/2)).OnClick(func() {
+			defer redraw()
 			a.focusMode = !a.focusMode
-		}
-	}
-	a.returnShrinkView(c)
-	a.cardOpenView(c)
-	a.shatterCardView(c)
-}
-
-func (a *app) desktopSidebar(c *ui.Context, width float32, p palette) {
-	side := ui.Column(c.Key("navigation")).Width(width).Shrink(0).FillHeight().Clip().Hidden(width < .1)
-	if !c.Vibrancy() || a.customAppearance() || a.snap {
-		side.Background(p.sidebar)
-	}
-	side.Children(func() { ui.Box(c).Width(sidebarWidth).FillHeight().Shrink(0).Children(func() { a.sidebar(c) }) })
-}
-
-func (a *app) sidebar(c *ui.Context) {
-	p := colors(c.Theme())
-	top := max(c.TitleBar().Height, float32(38)) + 12
-	ui.Column(c).Fill().Padding(top, 14, 14, 14).Gap(19).DragWindow().Children(func() {
-		ui.Row(c).Height(32).Radius(8).Padding(0, 8).Gap(10).AlignItems(ui.Center).Background(p.hover).Children(func() {
-			ui.Box(c).Size(20, 20).Shrink(0).Center().Children(func() {
-				ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted)
-			})
-			search := ui.TextInputBase(c, &a.roomInput).Placeholder("搜索直播").Label("搜索主播、房间号或直播间链接").Tooltip(shortcutLabel("输入主播名搜索，或粘贴直播间链接 · ⌘F")).FontSize(12.5).Height(30).Grow(1)
-			if !a.snap {
-				search.Bind(&a.searchHandle)
-			}
-			if search.Submitted() {
-				a.submitSearch()
-			}
-			if a.roomInput != "" && iconButton(c.Key("clear-search"), iconClose, "清除搜索").Size(20, 20).Clicked() {
-				a.roomInput = ""
-				if a.catalogQuery != "" && a.page != "player" {
-					a.clearSearch()
-				}
-			}
 		})
-		ui.Scroll(c.Key("navigation")).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Gap(3).Children(func() {
-				a.navItem(c, "home", "首页", iconHome, 0)
-				a.navItem(c, "huya", "虎牙", logoHuya, 0)
-				a.navItem(c, "bilibili", "哔哩哔哩", logoBilibili, 0)
-				a.navItem(c, "douyu", "斗鱼", logoDouyu, 0)
-				a.navItem(c, "douyin", "抖音", logoDouyin, 0)
-				a.navItem(c, "qie", "企鹅体育", logoQie, 0)
+	}
+	a.returnShrinkView()
+	a.cardOpenView()
+	a.shatterCardView()
+}
+
+func (a *app) desktopSidebar(width float32, p palette) {
+	c := ui.Current()
+	side := ui.Column().Key("navigation").Style(s.Width(width), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip)).Hidden(width < .1)
+	if !c.Vibrancy().Get() || a.customAppearance() || a.snap {
+		side.Style(s.Background(p.sidebar))
+	}
+	side.Children(func() {
+		ui.Box().Style(s.Width(sidebarWidth), s.Height(s.Fill), s.NoShrink(true)).Children(func() { a.sidebar() })
+	})
+}
+
+func (a *app) sidebar() {
+	c := ui.Current()
+	p := colors(c.Theme())
+	top := max(c.TitleBar().Get().Height, float32(38)) + 12
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 14, 14, 14), s.Gap(19)).DragWindow().Children(func() {
+		ui.Row().Style(s.Height(32), s.Radius(8), s.Padding(0, 8), s.Gap(10), s.Align(s.Center), s.Background(p.hover)).Children(func() {
+			ui.Box().Style(s.Width(20), s.Height(20), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Icon(iconSearch).Style(s.Width(14), s.Height(14), s.TextColor(p.muted))
+			})
+			input := model(&a.roomInput)
+			search := ui.TextInputBase(input).Placeholder("搜索直播")
+			search.Label("搜索主播、房间号或直播间链接").Tooltip(shortcutLabel("输入主播名搜索，或粘贴直播间链接 · ⌘F")).Style(s.FontSize(12.5), s.Height(30), s.Grow(1))
+			if !a.snap {
+				search.Ref(&a.searchHandle)
+			}
+			search.OnSubmit(func() {
+				defer redraw()
+				a.submitSearch()
+			})
+			ui.Show(func() bool { return input.Get() != "" }, func() {
+				iconButton(iconClose, "清除搜索").Style(s.Width(20), s.Height(20)).OnClick(func() {
+					defer redraw()
+					a.roomInput = ""
+					if a.catalogQuery != "" && a.page != "player" {
+						a.clearSearch()
+					}
+				})
+			})
+		})
+		ui.ScrollView().Key("navigation").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(s.Gap(3)).Children(func() {
+				a.navItem("home", "首页", iconHome, 0)
+				a.navItem("huya", "虎牙", logoHuya, 0)
+				a.navItem("bilibili", "哔哩哔哩", logoBilibili, 0)
+				a.navItem("douyu", "斗鱼", logoDouyu, 0)
+				a.navItem("douyin", "抖音", logoDouyin, 0)
+				a.navItem("qie", "企鹅体育", logoQie, 0)
 				if a.raceMenuUnlocked() {
-					a.navItem(c, string(platforms.FLive), platforms.FLive.Name(), logoFLive, 0)
+					a.navItem(string(platforms.FLive), platforms.FLive.Name(), logoFLive, 0)
 				}
-				ui.Box(c).Height(15)
+				ui.Box().Style(s.Height(15))
 				liveFavorites := 0
 				for _, r := range a.favoriteRooms() {
 					if r.Live {
 						liveFavorites++
 					}
 				}
-				a.navItem(c, "favorites", "关注", iconHeart, liveFavorites)
-				a.navItem(c, "history", "最近观看", iconHistory, 0)
-				a.navItem(c, "monitor", "监控室", iconMonitor, len(a.monitorRooms()))
+				a.navItem("favorites", "关注", iconHeart, liveFavorites)
+				a.navItem("history", "最近观看", iconHistory, 0)
+				a.navItem("monitor", "监控室", iconMonitor, len(a.monitorRooms()))
 			})
 		})
 		if a.stream != nil || a.targetRoom.ID != "" {
-			a.nowPlayingCard(c)
+			a.nowPlayingCard()
 		}
-		ui.Box(c).Height(1).Margin(0, 6).Background(p.line)
-		row := ui.ButtonBase(c.Key("accounts")).Height(35).PaddingX(8).Gap(10).Radius(8).AlignItems(ui.Center).Label("设置")
-		bg := ui.Transparent
-		if row.Hovered() {
-			bg = p.hover
-		}
-		row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 110 * time.Millisecond}))
+		ui.Box().Style(s.Height(1), s.Margin(0, 6), s.Background(p.line))
+		row := ui.ButtonBase().Key("accounts").Style(s.Height(35), s.Padding(0, 8, 0, 8), s.Gap(10), s.Radius(8), s.Align(s.Center)).Label("设置")
+		buttonFeedback(row, p)
 		row.Children(func() {
-			ui.Box(c).Size(20, 20).Shrink(0).Center().Children(func() {
-				ui.Icon(c, iconSettings).Size(17, 17).TextColor(p.muted)
+			ui.Box().Style(s.Width(20), s.Height(20), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Icon(iconSettings).Style(s.Width(17), s.Height(17), s.TextColor(p.muted))
 			})
-			ui.Text(c, "设置").FontSize(12.5).TextColor(p.text).Grow(1)
-			ui.Icon(c, iconChevron).Size(12, 12).TextColor(p.faint)
+			ui.Text("设置").Style(s.FontSize(12.5), s.TextColor(p.text), s.Grow(1))
+			ui.Icon(iconChevron).Style(s.Width(12), s.Height(12), s.TextColor(p.faint))
 		})
-		if row.Clicked() {
+		row.OnClick(func() {
+			defer redraw()
 			a.settingsWindow(0)
-		}
+		})
 	})
 }
 
-func (a *app) navItem(c *ui.Context, id, label string, icon *ui.SVG, count int) {
+func (a *app) navItem(id, label string, icon *ui.SVG, count int) {
+	c := ui.Current()
 	p := colors(c.Theme())
-	b := ui.ButtonBase(c.Key(id)).Height(35).PaddingX(8).Gap(10).Radius(8).AlignItems(ui.Center).Label(label)
-	bg := ui.Transparent
+	b := ui.ButtonBase().Key(id).Style(s.Height(35), s.Padding(0, 8, 0, 8), s.Gap(10), s.Radius(8), s.Align(s.Center)).Label(label)
+	bg := s.Transparent
 	ink := p.muted
 	active := a.page == id && !a.snap
 	if active {
 		ink = p.accent
-	} else if b.Hovered() {
-		bg = p.hover
+	} else {
+		buttonFeedback(b, p)
 	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+	b.Style(s.Background(bg))
 	b.Children(func() {
-		navigationSelection(c, "main", active, p)
-		ui.Row(c).Absolute().Fill().PaddingX(8).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(20, 20).Shrink(0).Center().Children(func() {
+		navigationSelection("main", active, p)
+		ui.Row().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 8, 0, 8), s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(20), s.Height(20), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				size := float32(17)
 				if id == "bilibili" || id == "douyu" || id == "huya" || id == "douyin" || id == "qie" || id == string(platforms.FLive) {
 					size = 20
 				}
-				pose := ui.Pose{}
-				if (b.Hovered() || b.FocusVisible()) && !c.Preferences().ReduceMotion {
-					pose = ui.Pose{Y: -1, Scale: 1.07, Rotate: -6}
-				}
-				if b.Pressed() && !c.Preferences().ReduceMotion {
-					pose = ui.Pose{Scale: .88, Rotate: 3}
-				}
-				ui.Icon(c, icon).Size(size, size).TextColor(ink).AnimatePose(pose, playfulSpring)
+				pose := iconPose(b, s.Transform{Y: -1, Scale: 1.07, Rotate: -6}, s.Transform{Scale: .88, Rotate: 3})
+				ui.Icon(icon).Style(s.Width(size), s.Height(size), s.TextColor(ink)).Style(s.Pose(pose), ui.Animate(&ui.Transition{Animation: playfulSpring}))
 			})
-			ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.text).Grow(1)
+			ui.Text(label).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(p.text), s.Grow(1))
 			if count > 0 {
-				ui.Textf(c, "%d", count).FontSize(11).TextColor(p.muted)
+				ui.Textf("%d", count).Style(s.FontSize(11), s.TextColor(p.muted))
 			}
 		})
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
+		defer redraw()
 		a.openPage(id)
-	}
+	})
 }
 
 func (a *app) playbackState() string {
@@ -370,79 +386,85 @@ func (a *app) playbackState() string {
 	}
 	return "直播中"
 }
-func (a *app) nowPlayingCard(c *ui.Context) {
+func (a *app) nowPlayingCard() {
+	c := ui.Current()
 	p := colors(c.Theme())
 	r := a.targetRoom
 	if a.stream != nil {
 		r = a.stream.Room
 	}
-	card := nowPlayingCardPanel(c.Key("now-playing-card"), p)
+	card := nowPlayingCardPanel(p)
 	if a.returnShrink && !a.snap && a.builtPage != "player" {
 		// 浏览页先绘制。变形层读取这一帧卡片完成布局后的边界。
 		card.Draw(func(_ *ui.Painter, bounds ui.Rect) { a.nowCardBounds = bounds })
 		if !c.Preferences().ReduceMotion && !a.classicReturn() && !a.returnShrinkAt.IsZero() {
 			elapsed := c.Now().Sub(a.returnShrinkAt)
 			if elapsed < returnCardCatchStart {
-				c.After(returnCardCatchStart - elapsed)
+				schedule(c, returnCardCatchStart-elapsed)
 			} else if elapsed < returnCardCatchEnd {
 				scale := returnCardScale(elapsed)
-				card.Scale(scale, scale)
-				c.After(min(16*time.Millisecond, returnCardCatchEnd-elapsed))
+				card.Style(s.Scale(scale))
+				schedule(c, min(16*time.Millisecond, returnCardCatchEnd-elapsed))
 			}
 		}
 	}
 	card.Children(func() {
 		dot := p.faint
 		if a.shown && !a.stats.Paused && !a.busy && (a.decodedMS > 0 || a.playStarted.IsZero()) {
-			dot = ui.Hex("#5ba789")
+			dot = s.Hex("#5ba789")
 		}
 		status := a.playbackState()
-		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Start).Children(func() {
-			b := ui.ButtonBase(c.Key("now-playing")).Grow(1).MinWidth(0).Gap(9).AlignItems(ui.Center).Radius(7).Label("返回正在播放的直播间").Tooltip(r.Title)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Start)).Children(func() {
+			b := ui.ButtonBase().Key("now-playing").Style(s.Grow(1), s.MinWidth(0), s.Gap(9), s.Align(s.Center), s.Radius(7)).Label("返回正在播放的直播间").Tooltip(r.Title)
 			b.Children(func() {
-				a.channelCardIdentity(c, r)
+				a.channelCardIdentity(r)
 			})
-			if b.Clicked() {
-				a.openFromCard(c, card.Bounds())
-			}
-			if iconButton(c.Key("stop-current"), iconClose, "关闭当前直播").Size(24, 24).Clicked() {
+			b.OnClick(func() {
+				defer redraw()
+				a.openFromCard(card.Bounds())
+			})
+			iconButton(iconClose, "关闭当前直播").Style(s.Width(24), s.Height(24)).OnClick(func() {
+				defer redraw()
 				if !c.Preferences().ReduceMotion {
 					a.cardShatter = cardShatterState{start: c.Now(), bounds: card.Bounds(), room: r, status: status, dot: dot, paused: a.stats.Paused, muted: a.stats.Muted || a.volume == 0}
-					c.After(time.Millisecond)
+					schedule(c, time.Millisecond)
 				}
 				a.closePlayback()
-			}
+			})
 		})
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(4, 4).Radius(2).Background(dot)
-			ui.Text(c, status).FontSize(10).TextColor(p.muted).Grow(1)
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(4), s.Height(4), s.Radius(2), s.Background(dot))
+			ui.Text(status).Style(s.FontSize(10), s.TextColor(p.muted), s.Grow(1))
 			icon, label := iconPause, "暂停当前直播"
 			if a.stats.Paused {
 				icon, label = iconPlay, "继续当前直播"
 			}
-			if iconButton(c, icon, label).Size(26, 26).Disabled(!a.shown).Clicked() {
+			iconButton(icon, label).Style(s.Width(26), s.Height(26)).Disabled(!a.shown).OnClick(func() {
+				defer redraw()
 				a.togglePause()
-			}
+			})
 			icon, label = iconVolume, "静音当前直播"
 			if a.stats.Muted || a.volume == 0 {
 				icon, label = iconMuted, "取消当前直播静音"
 			}
-			if iconButton(c, icon, label).Size(26, 26).Disabled(!a.shown).Clicked() {
+			iconButton(icon, label).Style(s.Width(26), s.Height(26)).Disabled(!a.shown).OnClick(func() {
+				defer redraw()
 				a.toggleMute()
-			}
-			if iconButton(c, iconRefresh, "重连当前直播").Size(26, 26).Disabled(a.busy).Clicked() {
+			})
+			iconButton(iconRefresh, "重连当前直播").Style(s.Width(26), s.Height(26)).Disabled(a.busy).OnClick(func() {
+				defer redraw()
 				if a.stream != nil {
 					a.reloadStreamInPlace()
 				} else {
 					a.resolveRoom(r.Platform, r.ID, -1, roomOpenOptions{keepBrowsing: true})
 				}
-			}
+			})
 		})
 	})
 }
 
-func nowPlayingCardPanel(c *ui.Context, p palette) ui.Element {
-	return ui.Column(c).Padding(10).Gap(9).Radius(11).Background(p.hover).Border(1, p.line)
+func nowPlayingCardPanel(p palette) ui.Element {
+	return ui.Column().Style(s.Padding(10), s.Gap(9), s.Radius(11), s.Background(p.hover), s.BorderWidth(1), s.BorderColor(p.line))
 }
 
 func (a *app) openPage(page string) {
@@ -494,7 +516,7 @@ func (a *app) openPage(page string) {
 	}
 	// 首页和收藏页都优先展示关注的开播状态；冷却时间避免每次切页都请求。
 	a.refreshFavorites(false)
-	a.grid = ui.ListState{}
+	a.grid = roomListState{}
 	if page == "home" || page == "huya" || page == "bilibili" || page == "douyu" || page == "douyin" || page == "qie" || page == string(platforms.FLive) {
 		if page == "douyin" {
 			a.platformLabel = "抖音"
@@ -547,10 +569,10 @@ func (a *app) finishReturnCapture(timer *time.Timer, generation int, frame *ui.B
 	a.finishBackToBrowse(frame)
 }
 
-func (a *app) backToBrowse(c *ui.Context) {
+func (a *app) backToBrowse() {
 	if a.page != "player" {
 		if !a.cardOpenAt.IsZero() {
-			a.reverseCardOpen(c)
+			a.reverseCardOpen()
 		}
 		return
 	}
@@ -630,7 +652,7 @@ func (a *app) submitSearch() {
 	a.page = string(a.platform())
 	a.catalogQuery = query
 	a.catalog = nil
-	a.grid = ui.ListState{}
+	a.grid = roomListState{}
 	a.loadCatalog(1)
 }
 
@@ -703,6 +725,7 @@ func (a *app) loadCatalog(page int) {
 			result, err = a.client.Search(ctx, p, query, page)
 		}
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.closing || gen != a.catalogGeneration {
 				return
 			}
@@ -760,6 +783,10 @@ func (a *app) cover(raw string) *ui.Bitmap {
 		defer func() {
 			a.win.Update(func() {
 				a.finishCover(raw, thumb)
+				if sig := a.coverReady[raw]; sig != nil {
+					delete(a.coverReady, raw)
+					sig.Set(thumb.bitmap)
+				}
 			})
 		}()
 		select {

@@ -101,3 +101,21 @@ func TestQieLoginStaysWithinOfficialDomain(t *testing.T) {
 		t.Fatal("将 uid 当成有效登录")
 	}
 }
+
+func TestHuyaRequiresActiveLoginPair(t *testing.T) {
+	p := platforms.Huya
+	uid := Cookie{Name: "udb_uid", Value: "234", Domain: ".huya.com"}
+	token := Cookie{Name: "udb_biztoken", Value: "example", Domain: "www.huya.com"}
+	if HasLogin(p, []Cookie{uid}) || HasLogin(p, []Cookie{token}) || !HasLogin(p, []Cookie{uid, token}) {
+		t.Fatal("虎牙登录标志识别错误")
+	}
+	token.Expires = time.Now().Add(-time.Hour)
+	if HasLogin(p, []Cookie{uid, token}) {
+		t.Fatal("过期登录仍被接受")
+	}
+	token.Expires = time.Time{}
+	token.Domain = "huya.com.invalid"
+	if HasLogin(p, []Cookie{uid, token}) {
+		t.Fatal("接受了其他网站的登录标志")
+	}
+}

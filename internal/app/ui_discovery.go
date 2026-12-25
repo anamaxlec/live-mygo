@@ -3,49 +3,57 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 	"time"
 )
 
-func (a *app) coverImage(c *ui.Context, raw string, radius ...float32) {
-	a.coverImageMuted(c, raw, false, radius...)
+func (a *app) coverImage(raw string, radius ...float32) {
+	a.coverImageMuted(raw, false, radius...)
 }
 
-// coverImageMuted 在已知未开播时把封面转为灰度并淡化，让正在直播的彩色封面一眼可辨。
-func (a *app) coverImageMuted(c *ui.Context, raw string, muted bool, radius ...float32) {
+func (a *app) coverImageMuted(raw string, muted bool, radius ...float32) {
+	c := ui.Current()
 	p := colors(c.Theme())
 	image := a.cover(raw)
-	target := float32(0)
-	if image != nil {
-		target = 1
-	}
-	if muted {
-		target *= offlineCoverOpacity
-	}
-	box := ui.Box(c.Key(raw)).Fill().Radius(radius...).Clip().Background(p.soft)
-	opacity := box.Animate("image", target, 180*time.Millisecond)
+	box := ui.Box().Key(raw).Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip), s.Background(p.soft), roundCorners(radius))
 	box.Children(func() {
-		if image == nil {
-			ui.Box(c).Fill().Center().Children(func() { ui.Icon(c, iconTV).Size(24, 24).TextColor(p.faint) })
-		} else {
-			picture := ui.Image(c, image).Fill().Fit(ui.Cover).Radius(radius...).Opacity(opacity)
-			if muted {
-				picture = picture.Grayscale()
+		draw := func(image *ui.Bitmap) {
+			if image == nil {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Icon(iconTV).Style(s.Width(24), s.Height(24), s.TextColor(p.faint)) })
+			} else {
+				picture := ui.Image(image).Fit(ui.Cover)
+				picture.Style(s.Width(s.Fill), s.Height(s.Fill), roundCorners(radius))
+				if muted {
+					picture.Grayscale(true).Style(s.Opacity(offlineCoverOpacity))
+				}
 			}
 		}
+		if image != nil || !a.coverLoading[raw] {
+			draw(image)
+			return
+		}
+		if a.coverReady == nil {
+			a.coverReady = map[string]*ui.Signal[*ui.Bitmap]{}
+		}
+		if a.coverReady[raw] == nil {
+			a.coverReady[raw] = ui.NewSignal[*ui.Bitmap](nil)
+		}
+		ui.DynamicOn(a.coverReady[raw].Get, draw)
 	})
 }
 
 type discoveryRow struct {
 	key   string
-	build func(*ui.Context)
+	build func()
 }
 
-func (a *app) discoveryView(c *ui.Context, rooms []platforms.Room) {
+func (a *app) discoveryView(rooms []platforms.Room) {
+	c := ui.Current()
 	p := colors(c.Theme())
-	width, _ := c.Size()
-	available := width - a.contentNavWidth() - a.browseLeftInset(c) - contentInset - 1
+	width, _ := viewSize(c)
+	available := width - a.contentNavWidth() - a.browseLeftInset() - contentInset - 1
 	// 列数按侧栏展开时的宽度计算，收起过程中卡片平滑变宽而不跳列。
 	columnWidth := width - sidebarWidth - 2*contentInset - 1
 	columns := max(1, int((columnWidth+20)/256))
@@ -53,27 +61,27 @@ func (a *app) discoveryView(c *ui.Context, rooms []platforms.Room) {
 	rows := []discoveryRow{}
 	seen := map[string]bool{}
 	heading := func(key, title, page string) {
-		rows = append(rows, discoveryRow{key, func(c *ui.Context) {
-			ui.Row(c).Height(42).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.text).Grow(1)
+		rows = append(rows, discoveryRow{key, func() {
+			c := ui.Current()
+			ui.Row().Style(s.Height(42), s.Align(s.Center)).Children(func() {
+				ui.Text(title).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(p.text), s.Grow(1))
 				if page != "" {
-					all := ui.ButtonBase(c.Key("all-"+page)).Height(26).PaddingX(7).Radius(6).Gap(3).AlignItems(ui.Center).Label("查看全部" + title)
-					bg, ink := ui.Transparent, p.muted
-					if all.Hovered() || all.FocusVisible() {
-						bg, ink = p.hover, p.text
-					}
-					all.Background(all.AnimateColor("bg", bg, ui.Animation{Duration: 110 * time.Millisecond})).FocusRing(true)
+					all := ui.ButtonBase().Key("all-"+page).Style(s.Height(26), s.Padding(0, 7, 0, 7), s.Radius(6), s.Gap(3), s.Align(s.Center)).Label("查看全部" + title)
+					bg, ink := s.Transparent, p.muted
+					buttonFeedback(all, p)
+					all.Style(s.Background(bg)).FocusRing(true)
 					all.Children(func() {
-						ui.Text(c, "全部").FontSize(11.5).FontWeight(500).TextColor(ink)
-						ui.Icon(c, iconChevron).Size(12, 12).TextColor(ink)
+						ui.Text("全部").Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(ink))
+						ui.Icon(iconChevron).Style(s.Width(12), s.Height(12), s.TextColor(ink))
 					})
-					if all.Clicked() {
+					all.OnClick(func() {
+						defer redraw()
 						a.pendingPage = page
-						c.After(time.Nanosecond)
-					}
+						schedule(c, time.Nanosecond)
+					})
 				}
 				if key == "recommend-heading" {
-					a.recommendationSettings(c)
+					a.recommendationSettings()
 				}
 			})
 		}})
@@ -92,17 +100,17 @@ func (a *app) discoveryView(c *ui.Context, rooms []platforms.Room) {
 		for _, r := range list {
 			seen[roomKey(r)] = true
 		}
-		rows = append(rows, discoveryRow{key, func(c *ui.Context) {
-			ui.Row(c).Gap(gap).Padding(0, 0, bottom, 0).Children(func() {
+		rows = append(rows, discoveryRow{key, func() {
+			ui.Row().Style(s.Gap(gap), s.Padding(0, 0, bottom, 0)).Children(func() {
 				for _, r := range list {
 					cardWidth := (available - float32(limit-1)*gap) / float32(limit)
-					ui.Column(c.Key(roomKey(r))).Width(cardWidth).MinWidth(0).Children(func() {
+					ui.Column().Key(roomKey(r)).Style(s.Width(cardWidth), s.MinWidth(0)).Children(func() {
 						if large {
 							// 关注中且正在直播的内容与推荐卡片同级，首页第一眼就能看到。
-							a.roomCard(c, r, cardWidth*9/16, false)
+							a.roomCard(r, cardWidth*9/16, false)
 							return
 						}
-						a.personalRoom(c, r, false)
+						a.personalRoom(r, false)
 					})
 				}
 			})
@@ -134,11 +142,11 @@ func (a *app) discoveryView(c *ui.Context, rooms []platforms.Room) {
 	}
 	heading("recommend-heading", recommendationTitle, "")
 	if len(recommended) == 0 {
-		rows = append(rows, discoveryRow{"catalog-state", func(c *ui.Context) {
+		rows = append(rows, discoveryRow{"catalog-state", func() {
 			if a.catalogLoading {
-				ui.Row(c).Height(190).Gap(20).Padding(0, 0, 18, 0).Children(func() {
+				ui.Row().Style(s.Height(190), s.Gap(20), s.Padding(0, 0, 18, 0)).Children(func() {
 					for range min(2, columns) {
-						ui.Box(c).Grow(1).Height(170).Radius(11).Background(p.soft)
+						ui.Box().Style(s.Grow(1), s.Height(170), s.Radius(11), s.Background(p.soft))
 					}
 				})
 				return
@@ -147,31 +155,32 @@ func (a *app) discoveryView(c *ui.Context, rooms []platforms.Room) {
 			if a.catalogError != "" {
 				title = "暂时无法加载推荐"
 			}
-			ui.Column(c).Height(170).Center().Gap(10).Children(func() {
-				ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.muted)
+			ui.Column().Style(s.Height(170), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+				ui.Text(title).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(p.muted))
 				if a.catalogError != "" {
-					ui.Text(c, a.catalogError).FontSize(11).TextColor(p.faint).MaxWidth(400).MaxLines(2).TextAlign(ui.Center)
+					ui.Text(a.catalogError).Style(s.FontSize(11), s.TextColor(p.faint), s.MaxWidth(400), s.MaxLines(2), s.TextAlign(s.Center))
 				}
-				if ui.Button(c, "重新加载推荐").Height(28).FontSize(11.5).Clicked() {
+				ui.Button("重新加载推荐").Style(s.Height(28), s.FontSize(11.5)).OnClick(func() {
+					defer redraw()
 					a.loadCatalog(1)
-				}
+				})
 			})
 		}})
 	} else {
 		if len(live) == 0 && (a.library == nil || len(a.library.History) == 0) {
 			featured := recommended[0]
 			recommended = recommended[1:]
-			rows = append(rows, discoveryRow{"featured:" + roomKey(featured), func(c *ui.Context) { a.featuredRoom(c, featured, available) }})
+			rows = append(rows, discoveryRow{"featured:" + roomKey(featured), func() { a.featuredRoom(featured, available) }})
 		}
 		for start := 0; start < len(recommended); start += columns {
 			index := start
 			end := min(len(recommended), start+columns)
-			rows = append(rows, discoveryRow{"recommend:" + roomKey(recommended[start]), func(c *ui.Context) {
-				ui.Row(c).Gap(20).Padding(0, 0, 24, 0).AlignItems(ui.Stretch).Children(func() {
+			rows = append(rows, discoveryRow{"recommend:" + roomKey(recommended[start]), func() {
+				ui.Row().Style(s.Gap(20), s.Padding(0, 0, 24, 0), s.Align(s.Stretch)).Children(func() {
 					for col := 0; col < columns; col++ {
-						ui.Column(c.Key(col)).Grow(1).Basis(0).MinWidth(0).Children(func() {
+						ui.Column().Key(col).Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 							if index+col < end {
-								a.roomCard(c, recommended[index+col], coverHeight, a.page == "home")
+								a.roomCard(recommended[index+col], coverHeight, a.page == "home")
 							}
 						})
 					}
@@ -180,69 +189,72 @@ func (a *app) discoveryView(c *ui.Context, rooms []platforms.Room) {
 		}
 	}
 	if a.catalogMore {
-		rows = append(rows, discoveryRow{"load-more", func(c *ui.Context) {
-			ui.Box(c).Height(60).Center().Children(func() {
-				if ui.Button(c, "加载更多直播").FontSize(11.5).Height(29).Disabled(a.catalogLoading).Clicked() {
+		rows = append(rows, discoveryRow{"load-more", func() {
+			ui.Box().Style(s.Height(60), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Button("加载更多直播").Style(s.FontSize(11.5), s.Height(29)).Disabled(a.catalogLoading).OnClick(func() {
+					defer redraw()
 					a.loadCatalog(a.catalogPage + 1)
-				}
+				})
 			})
 		}})
 	}
 	a.grid.Key = func(i int) any { return rows[i].key }
 	// 元信息晚于首页到达时，保持滚动位置，不能把新插入的关注分组藏在视口上方。
 	a.grid.KeepOffset = true
-	ui.List(c.Key("discovery"), &a.grid, len(rows), func(i int) { rows[i].build(c) }).Grow(1).MinHeight(0).Padding(0, contentInset, 20, a.browseLeftInset(c))
+	roomList(&a.grid, len(rows), func(i int) { rows[i].build() }).Key("discovery").Style(s.Grow(1), s.MinHeight(0), s.Padding(0, contentInset, 20, a.browseLeftInset()))
 }
 
-func (a *app) personalRoom(c *ui.Context, r platforms.Room, live bool) {
+func (a *app) personalRoom(r platforms.Room, live bool) {
+	c := ui.Current()
 	p := colors(c.Theme())
-	b := ui.ButtonBase(c).FillWidth().Height(86).Padding(10).Gap(10).AlignItems(ui.Center).Radius(10).Border(1, p.line).Background(p.bg).Label("打开 " + r.Anchor + " " + r.Title).Disabled(a.player == nil)
-	if b.Hovered() {
-		b.Background(p.hover)
-	}
+	b := ui.ButtonBase().Style(s.Width(s.Fill), s.Height(86), s.Padding(10), s.Gap(10), s.Align(s.Center), s.Radius(10), s.BorderWidth(1), s.BorderColor(p.line), s.Background(p.bg)).Label("打开 " + r.Anchor + " " + r.Title).Disabled(a.player == nil)
+	buttonFeedback(b, p)
 	b.Children(func() {
-		ui.Box(c).Size(80, 50).Radius(7).Clip().Shrink(0).Children(func() { a.coverImage(c, r.Cover, 7); sourceBadge(c, r.Platform, true) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-			ui.Text(c, a.displayRoomName(r)).FontSize(12).FontWeight(600).TextColor(p.text).SingleLine()
-			ui.Text(c, r.Title).FontSize(10.5).TextColor(p.muted).SingleLine()
+		ui.Box().Style(s.Width(80), s.Height(50), s.Radius(7), s.Overflow(s.Clip), s.NoShrink(true)).Children(func() { a.coverImage(r.Cover, 7); sourceBadge(r.Platform, true) })
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+			ui.Text(a.displayRoomName(r)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(p.text), s.SingleLine(true))
+			ui.Text(r.Title).Style(s.FontSize(10.5), s.TextColor(p.muted), s.SingleLine(true))
 			if live {
-				ui.Row(c).Gap(5).Children(func() {
-					ui.Box(c).Size(4, 4).Radius(2).Margin(3, 0, 0, 0).Background(ui.Hex("#5ba789"))
-					ui.Text(c, "直播中").FontSize(9.5).TextColor(p.faint)
+				ui.Row().Style(s.Gap(5)).Children(func() {
+					ui.Box().Style(s.Width(4), s.Height(4), s.Radius(2), s.Margin(3, 0, 0, 0), s.Background(s.Hex("#5ba789")))
+					ui.Text("直播中").Style(s.FontSize(9.5), s.TextColor(p.faint))
 				})
 			}
 		})
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
+		defer redraw()
 		a.playRoom(r)
-	}
-	b.ContextMenu(func(m *ui.Menu) { a.roomMenu(c, m, r, false) })
+	})
+	b.ContextMenu(func(m *ui.Menu) { a.roomMenu(m, r, false) })
 }
-func (a *app) featuredRoom(c *ui.Context, r platforms.Room, width float32) {
+func (a *app) featuredRoom(r platforms.Room, width float32) {
+	c := ui.Current()
 	p := colors(c.Theme())
 	coverWidth := min(float32(330), width*.47)
 	height := coverWidth * 9 / 16
-	ui.Box(c).Padding(0, 0, 22, 0).Children(func() {
-		b := ui.ButtonBase(c).FillWidth().Height(height).Gap(22).AlignItems(ui.Center).Radius(12).Background(p.soft).Clip().Label("精选直播 " + r.Anchor + " " + r.Title).Disabled(a.player == nil)
+	ui.Box().Style(s.Padding(0, 0, 22, 0)).Children(func() {
+		b := ui.ButtonBase().Style(s.Width(s.Fill), s.Height(height), s.Gap(22), s.Align(s.Center), s.Radius(12), s.Background(p.soft), s.Overflow(s.Clip)).Label("精选直播 " + r.Anchor + " " + r.Title).Disabled(a.player == nil)
 		b.Children(func() {
-			ui.Box(c).Width(coverWidth).Height(height).Shrink(0).Clip().Children(func() { a.coverImage(c, r.Cover, 12, 0, 0, 12); sourceBadge(c, r.Platform, false) })
-			ui.Column(c).Grow(1).MinWidth(0).Padding(16, 20, 16, 0).Gap(10).Children(func() {
-				ui.Text(c, r.Title).FontSize(18).FontWeight(600).LineHeight(1.35).MaxLines(3).TextColor(p.text)
-				ui.Text(c, a.displayRoomName(r)).FontSize(12).TextColor(p.muted).SingleLine()
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.accent)
-					ui.Text(c, "进入直播间").FontSize(11).FontWeight(500).TextColor(p.accent)
+			ui.Box().Style(s.Width(coverWidth), s.Height(height), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() { a.coverImage(r.Cover, 12, 0, 0, 12); sourceBadge(r.Platform, false) })
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(16, 20, 16, 0), s.Gap(10)).Children(func() {
+				ui.Text(r.Title).Style(s.FontSize(18), s.FontWeight(600), s.LineHeight(1.35), s.MaxLines(3), s.TextColor(p.text))
+				ui.Text(a.displayRoomName(r)).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true))
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Icon(iconPlay).Style(s.Width(12), s.Height(12), s.TextColor(p.accent))
+					ui.Text("进入直播间").Style(s.FontSize(11), s.FontWeight(500), s.TextColor(p.accent))
 				})
 			})
 		})
-		if b.Clicked() {
+		b.OnClick(func() {
+			defer redraw()
 			a.playRoom(r)
-		}
+		})
 		recommended := a.page == "home"
-		menu := func(m *ui.Menu) { a.roomMenu(c, m, r, recommended) }
+		menu := func(m *ui.Menu) { a.roomMenu(m, r, recommended) }
 		b.ContextMenu(menu)
 		if recommended && a.homeRecommendationFilterEnabled() {
-			iconButton(c.Key("featured-recommendation-actions"), iconMore, "推荐操作 · "+a.displayRoomName(r)).Size(26, 24).Absolute().Top(8).Right(8).Menu(menu)
+			iconButton(iconMore, "推荐操作 · "+a.displayRoomName(r)).Style(s.Width(26), s.Height(24), s.Position(s.Absolute), s.Top(8), s.Right(8)).Menu(menu)
 		}
 	})
 }

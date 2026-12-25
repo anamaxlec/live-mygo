@@ -7,6 +7,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,7 +16,7 @@ func TestWatchFrameEnclosesVideoAndChatWithEqualInsets(t *testing.T) {
 		for _, dark := range []bool{false, true} {
 			a := polishApp(t)
 			a.page, a.focusMode = "player", true
-			tester := ui.NewTester(a.view, width, 720)
+			tester := ui.NewTester(a.view, float32(width), 720)
 			tester.SetDark(dark)
 			frame, ok := tester.Find("直播间内容容器")
 			if !ok || frame.X != watchFrameInset || frame.Y != watchHeaderHeight+watchFrameInset || frame.X+frame.W != float32(width)-watchFrameInset || frame.Y+frame.H != 720-watchFrameInset {
@@ -74,9 +75,10 @@ func TestWatchFrameGeometryMatchesAspectFollowingAndFullscreen(t *testing.T) {
 
 func TestWatchFrameCornersDoNotBlurIntoVideo(t *testing.T) {
 	for _, scale := range []float32{1, 2} {
-		img := ui.Render(func(c *ui.Context) {
-			c.Root().Background(ui.Hex("#000000"))
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { paintWatchFrame(p, r, colors(ui.LightTheme()), watchFrameRadius) })
+		img := ui.Render(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(s.Hex("#000000")))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) { paintWatchFrame(p, r, colors(ui.LightTheme()), watchFrameRadius) })
 		}, 100, 100, scale)
 		for _, x := range []int{6, 93} {
 			for _, y := range []int{6, 93} {
@@ -141,9 +143,10 @@ func TestChatBackgroundRoundsWithoutOuterWatchClip(t *testing.T) {
 		if err := json.Unmarshal([]byte(legacy), &a.library.Preferences); err != nil {
 			t.Fatal(err)
 		}
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(ui.Transparent)
-			a.chatView(c, chatPanelWidth)
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(s.Transparent))
+			a.chatView(chatPanelWidth)
 		}, 286, 700)
 		img := tester.Image()
 		for _, y := range []int{0, 699} {

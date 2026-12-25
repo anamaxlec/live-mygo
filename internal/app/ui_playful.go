@@ -5,6 +5,7 @@ package app
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,28 +16,19 @@ var navigationSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * tim
 type navigationSelectionID string
 
 // 同一块选中底色在条目之间移动，文字和点击区域始终留在原位。
-func navigationSelection(c *ui.Context, group string, selected bool, p palette) {
+func navigationSelection(group string, selected bool, p palette) {
 	if selected {
-		ui.Box(c.Key("selection")).Absolute().Fill().Radius(8).Background(p.selected).
-			Transition(ui.ElementTransition{Position: true, Size: true, Animation: &navigationSpring, Match: navigationSelectionID(group)})
+		ui.Box().Key("selection").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Background(p.selected), ui.Animate(&ui.Transition{Animation: navigationSpring, Position: true, Size: true, Match: navigationSelectionID(group)}))
 	}
 }
 
-func playfulIcon(c *ui.Context, button ui.Element, icon *ui.SVG, ink ui.Color) {
+func playfulIcon(button ui.Element, icon *ui.SVG, ink s.Color, label string) {
 	if icon == iconHeart || icon == iconHeartFilled {
-		favoriteArtwork(c, button, icon == iconHeartFilled, ink)
+		favoriteArtwork(button, icon == iconHeartFilled, ink, label)
 		return
 	}
-	pose := ui.Pose{}
-	if !c.Preferences().ReduceMotion {
-		if button.Hovered() || button.FocusVisible() {
-			pose.Scale = 1.10
-		}
-		if button.Pressed() {
-			pose.Scale = .84
-		}
-	}
-	ui.Icon(c, icon).Size(17, 17).TextColor(ink).AnimatePose(pose, playfulSpring)
+	pose := iconPose(button, s.Transform{Scale: 1.1}, s.Transform{Scale: .84})
+	ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(ink)).Style(s.Pose(pose), ui.Animate(&ui.Transition{Animation: playfulSpring}))
 }
 
 type favoriteReaction struct {
@@ -44,29 +36,30 @@ type favoriteReaction struct {
 	run      uint64
 }
 
-func favoriteArtwork(c *ui.Context, button ui.Element, selected bool, ink ui.Color) {
-	favoriteTicket(c, button, selected, ink)
+func favoriteArtwork(button ui.Element, selected bool, ink s.Color, label string) {
+	favoriteTicket(button, selected, ink, label)
 }
 
-func coverPlayCue(c *ui.Context, button ui.Element) {
-	shown := button.Hovered() || button.FocusVisible()
-	opacity := float32(0)
-	pose := ui.Pose{Y: 10, Scale: .70, Rotate: -12}
-	if shown {
-		opacity = 1
-		pose = ui.Pose{}
+func coverPlayCue(button ui.Element) {
+	c := ui.Current()
+	shown := ui.NewSignal(false)
+	button.OnHover(shown.Set)
+	opacity := func() float32 {
+		if shown.Get() {
+			return 1
+		}
+		return 0
 	}
-	if button.Pressed() {
-		pose = ui.Pose{Y: 1, Scale: .88, Rotate: -6}
+	pose := func() s.Transform {
+		if shown.Get() || c.Preferences().ReduceMotion {
+			return s.Transform{}
+		}
+		return s.Transform{Y: 10, Scale: .70, Rotate: -12}
 	}
-	if c.Preferences().ReduceMotion {
-		pose = ui.Pose{}
-	}
-	ui.Column(c.Key("play-cue")).Absolute().Fill().Center().Radius(9).
-		Background(ui.RGBA(0, 0, 0, .10)).Opacity(button.Animate("play", opacity, 130*time.Millisecond)).Children(func() {
-		ui.Box(c).Size(36, 36).Radius(18).Background(ui.RGBA(0, 0, 0, .48)).Center().
-			AnimatePose(pose, playfulSpring).Children(func() {
-			ui.Icon(c, iconPlay).Size(17, 17).TextColor(ui.Hex("#ffffff"))
+	ui.Column().Key("play-cue").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Radius(9), s.Background(s.RGBA(0, 0, 0, .10)), s.Opacity(opacity)).Children(func() {
+		ui.Box().Style(s.Width(36), s.Height(36), s.Radius(18), s.Background(s.RGBA(0, 0, 0, .48)), s.Align(s.Center), s.Justify(s.Center)).
+			Style(s.Pose(pose), ui.Animate(&ui.Transition{Animation: playfulSpring})).Children(func() {
+			ui.Icon(iconPlay).Style(s.Width(17), s.Height(17), s.TextColor(s.Hex("#ffffff")))
 		})
 	})
 }
@@ -103,30 +96,26 @@ var mascotWave = []ui.Keyframe{
 }
 
 // 底板固定，角色短暂蹦跳和左右应援；动作完成后恢复安静。
-func playfulMascot(c *ui.Context) {
+func playfulMascot() {
+	c := ui.Current()
 	p := colors(c.Theme())
-	b := ui.ButtonBase(c.Key("mascot")).Size(82, 82).Radius(20).Background(p.soft).Border(.75, p.line).Center().Label("和高松灯打个招呼").Tooltip("一起打 call").FocusRing(true)
-	state := ui.Local(b, "reaction", func() mascotReaction { return mascotReaction{} })
-	if b.Clicked() {
-		state.hop++
-		state.wave++
-	}
-	hovered := b.Hovered() || b.FocusVisible()
-	if hovered && !state.hovered {
-		state.wave++
-	}
-	state.hovered = hovered
-	hop := b.Keyframes("hop", mascotHop, ui.KeyframeOptions{Run: state.hop})
-	squash := b.Keyframes("squash", mascotSquash, ui.KeyframeOptions{Run: state.hop})
-	wave := b.Keyframes("wave", mascotWave, ui.KeyframeOptions{Run: state.wave})
-	lean := ui.Pose{}
-	if hovered && !c.Preferences().ReduceMotion {
-		lean.Rotate = -4
-	}
+	b := ui.ButtonBase().Key("mascot").Style(s.Width(82), s.Height(82), s.Radius(20), s.Background(p.soft), s.BorderWidth(.75), s.BorderColor(p.line), s.Align(s.Center), s.Justify(s.Center)).Label("和高松灯打个招呼").Tooltip("一起打 call").FocusRing(true)
+	hop, squash, wave := ui.NewAnimated(0, playfulSpring), ui.NewAnimated(0, playfulSpring), ui.NewAnimated(0, playfulSpring)
+	b.OnHover(func(in bool) {
+		if in && !c.Preferences().ReduceMotion {
+			wave.Play(mascotWave)
+		}
+	})
+	b.OnClick(func() {
+		if !c.Preferences().ReduceMotion {
+			hop.Play(mascotHop)
+			squash.Play(mascotSquash)
+			wave.Play(mascotWave)
+		}
+	})
 	b.Children(func() {
-		ui.Box(c).Size(82, 82).Shrink(0).TransformOrigin(.5, .80).Scale(1+squash, 1-squash).Rotate(wave*.22).Translate(0, hop).
-			AnimatePose(lean, playfulSpring).Children(func() {
-			ui.Image(c, mascotBody).Size(82, 82)
-		})
+		ui.Image(mascotBody).Style(s.Width(82), s.Height(82), s.Origin(.5, .8), s.Pose(func() s.Transform {
+			return s.Transform{ScaleX: 1 + squash.Get(), ScaleY: 1 - squash.Get(), Rotate: wave.Get() * .22, Y: hop.Get()}
+		}))
 	})
 }

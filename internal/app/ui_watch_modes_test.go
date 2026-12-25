@@ -20,8 +20,8 @@ func TestImmersiveFadesBothBarsAndKeepsWindowButtonsOverSidebar(t *testing.T) {
 	a := polishApp(t)
 	a.page, a.shown = "player", true
 	a.targetRoom = platforms.Room{Platform: platforms.Bilibili, ID: "123", Title: "测试直播"}
-	view := ui.NewTester(a.view, 1180, 780)
-	view.Move(480, 540)
+	view := clockedTester(a.view, 1180, 780)
+	view.MoveTo(ui.Point{X: 480, Y: 540})
 	view.Advance(300 * time.Millisecond)
 	videoBefore, ok := view.Find("直播画面，双击切换全屏")
 	chatBefore, chatOK := view.Find("弹幕列表")
@@ -36,7 +36,7 @@ func TestImmersiveFadesBothBarsAndKeepsWindowButtonsOverSidebar(t *testing.T) {
 	if err := view.Click("沉浸式观看 · T"); err != nil {
 		t.Fatal(err)
 	}
-	view.Move(700, 540)
+	view.MoveTo(ui.Point{X: 700, Y: 540})
 	view.Advance(300 * time.Millisecond)
 	video, ok := view.Find("直播画面，双击切换全屏")
 	chat, chatOK := view.Find("弹幕列表")
@@ -51,12 +51,12 @@ func TestImmersiveFadesBothBarsAndKeepsWindowButtonsOverSidebar(t *testing.T) {
 	if !shown || panel.W != video.W-24 || math.Abs(float64(panel.Y-video.Y-transportBottom)) > .5 {
 		t.Fatalf("移动画面内的指针应显示沉浸顶栏：%+v，画面 %+v", panel, video)
 	}
-	view.Move(panel.X+panel.W/2, panel.Y+panel.H/2)
+	view.MoveTo(ui.Point{X: panel.X + panel.W/2, Y: panel.Y + panel.H/2})
 	view.Advance(180 * time.Millisecond)
 	if _, shown := view.Find("直播间选项"); !shown || !a.watchButtonsHidden {
 		t.Fatal("顶栏可用时仍应隐藏系统窗口按钮")
 	}
-	view.Move(chat.X+chat.W/2, 300)
+	view.MoveTo(ui.Point{X: chat.X + chat.W/2, Y: 300})
 	view.Advance(3200 * time.Millisecond)
 	view.Advance(200 * time.Millisecond)
 	if _, shown := view.Find("沉浸式浮动顶栏"); shown {
@@ -66,8 +66,9 @@ func TestImmersiveFadesBothBarsAndKeepsWindowButtonsOverSidebar(t *testing.T) {
 		t.Fatal("无操作时应同时收起底栏，系统窗口按钮仍隐藏")
 	}
 	// 测试时钟已经推进，设定与真实鼠标移动等效的控制条超时。
-	view.Move(video.X+video.W/2, video.Y+video.H/2)
+	view.MoveTo(ui.Point{X: video.X + video.W/2, Y: video.Y + video.H/2})
 	a.controlsUntil = view.Now().Add(2800 * time.Millisecond)
+	a.refreshUI()
 	view.Frame()
 	view.Advance(200 * time.Millisecond)
 	if _, shown := view.Find("沉浸式浮动顶栏"); !shown || !a.watchButtonsHidden {
@@ -83,15 +84,16 @@ func TestImmersiveFadesBothBarsAndKeepsWindowButtonsOverSidebar(t *testing.T) {
 	if !a.immersive || a.focusMode || a.watchButtonsHidden {
 		t.Fatal("沉浸模式下展开左侧导航应显示系统窗口按钮")
 	}
-	view.Move(chat.X+chat.W/2, 300)
+	view.MoveTo(ui.Point{X: chat.X + chat.W/2, Y: 300})
 	view.Advance(3200 * time.Millisecond)
 	view.Advance(200 * time.Millisecond)
 	if _, shown := view.Find("沉浸式浮动顶栏"); shown || a.watchButtonsHidden {
 		t.Fatal("左侧导航展开时，悬浮栏收起也应保留系统窗口按钮")
 	}
 	video, _ = view.Find("直播画面，双击切换全屏")
-	view.Move(video.X+video.W/2, video.Y+video.H/2)
+	view.MoveTo(ui.Point{X: video.X + video.W/2, Y: video.Y + video.H/2})
 	a.controlsUntil = view.Now().Add(2800 * time.Millisecond)
+	a.refreshUI()
 	view.Frame()
 	view.Advance(200 * time.Millisecond)
 	if err := view.Click("显示 / 隐藏导航侧栏"); err != nil {
@@ -116,7 +118,7 @@ func TestImmersiveReturnsWithMotionAndRestoresOnReentry(t *testing.T) {
 	a.stream = &platforms.Stream{Room: a.targetRoom}
 	view := ui.NewTester(a.view, 1180, 780)
 	view.Key(0, ui.KeyT)
-	view.Move(480, 540)
+	view.MoveTo(ui.Point{X: 480, Y: 540})
 	view.Advance(300 * time.Millisecond)
 	if !a.library.Preferences.Immersive {
 		t.Fatal("应记住所选的沉浸模式")
@@ -136,6 +138,7 @@ func TestImmersiveReturnsWithMotionAndRestoresOnReentry(t *testing.T) {
 		t.Fatal("返回完成后应恢复浏览页窗口按钮")
 	}
 	a.page = "player"
+	a.refreshUI()
 	view.Frame()
 	view.Advance(300 * time.Millisecond)
 	if !a.immersive || !a.focusMode || !a.watchButtonsHidden {
@@ -163,7 +166,7 @@ func TestMonitorImmersiveFillsCanvasAndRevealsToolbar(t *testing.T) {
 	if err := view.Click("沉浸式观看 · T"); err != nil {
 		t.Fatal(err)
 	}
-	view.Move(400, 300)
+	view.MoveTo(ui.Point{X: 400, Y: 300})
 	view.Advance(250 * time.Millisecond)
 	first, firstOK := view.Find("监控画面 甲")
 	second, secondOK := view.Find("监控画面 乙")
@@ -184,14 +187,14 @@ func TestMonitorImmersiveFillsCanvasAndRevealsToolbar(t *testing.T) {
 	if _, shown := view.Find("开启此路声音 · 甲"); shown {
 		t.Fatal("画面上的控制条也应淡出")
 	}
-	view.Move(420, 310)
+	view.MoveTo(ui.Point{X: 420, Y: 310})
 	view.Advance(200 * time.Millisecond)
 	bar, shown := view.Find("监控室工具栏")
 	current, _ := view.Find("监控画面 甲")
 	if !shown || !a.watchButtonsHidden || current != first || bar.X != 12 || bar.Y != transportBottom || bar.W != 1180-24 {
 		t.Fatalf("唤回工具栏应悬浮在原画面上：工具栏 %+v，画面 %+v", bar, current)
 	}
-	view.Move(bar.X+bar.W/2, bar.Y+bar.H/2)
+	view.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H/2})
 	view.Advance(watchControlsTimeout + 200*time.Millisecond)
 	if _, shown := view.Find("监控室布局"); !shown {
 		t.Fatal("悬停工具栏时应保留控件")
@@ -242,7 +245,7 @@ func TestMonitorImmersiveRestoresSavedLayoutAndRoomSettings(t *testing.T) {
 	a.addMonitorRoom(room)
 	view := ui.NewTester(a.view, 1180, 780)
 	view.Key(0, ui.KeyT)
-	view.Move(550, 350)
+	view.MoveTo(ui.Point{X: 550, Y: 350})
 	view.Advance(250 * time.Millisecond)
 	for _, label := range []string{"开启此路声音 · 甲", "开启此路弹幕 · 甲"} {
 		if err := view.Click(label); err != nil {
@@ -254,9 +257,9 @@ func TestMonitorImmersiveRestoresSavedLayoutAndRoomSettings(t *testing.T) {
 		t.Fatal("沉浸模式应能调整画面大小")
 	}
 	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
-	view.Press(x, y)
-	view.Move(x-140, y-160)
-	view.Release(x-140, y-160)
+	view.Press(ui.Point{X: x, Y: y}, 0)
+	view.MoveTo(ui.Point{X: x - 140, Y: y - 160})
+	view.Release(ui.Point{X: x - 140, Y: y - 160})
 	view.Advance(200 * time.Millisecond)
 	tile, _ := view.Find("监控画面 甲")
 	if tile.W != 1040 || tile.H != 620 {
@@ -297,14 +300,14 @@ func TestMonitorLayoutAndRoomControls(t *testing.T) {
 	if _, ok := view.Find("监控室工具栏"); !ok {
 		t.Fatal("监控工具栏应常驻")
 	}
-	view.Move(left.X+left.W/2, left.Y+left.H/2)
+	view.MoveTo(ui.Point{X: left.X + left.W/2, Y: left.Y + left.H/2})
 	view.Advance(200 * time.Millisecond)
 	for _, label := range []string{"开启此路声音 · 甲", "开启此路弹幕 · 甲"} {
 		if err := view.Click(label); err != nil {
 			t.Fatal(err)
 		}
 	}
-	view.Move(right.X+right.W/2, right.Y+right.H/2)
+	view.MoveTo(ui.Point{X: right.X + right.W/2, Y: right.Y + right.H/2})
 	view.Advance(200 * time.Millisecond)
 	if _, shown := view.Find("开启此路弹幕 · 甲"); shown {
 		t.Fatal("指针离开后，画面上的控制条应收起")
@@ -319,13 +322,13 @@ func TestMonitorLayoutAndRoomControls(t *testing.T) {
 		!a.monitorState().Settings["bilibili:123"].Danmaku || a.monitorState().Settings["douyu:456"].Danmaku {
 		t.Fatal("声音或弹幕串到了另一间直播间")
 	}
-	view.Move(left.X+left.W/2, left.Y+left.H/2)
+	view.MoveTo(ui.Point{X: left.X + left.W/2, Y: left.Y + left.H/2})
 	view.Advance(200 * time.Millisecond)
 	slider, ok := view.Find("调整 甲 的音量")
 	if !ok {
 		t.Fatal("出声的画面上应能调整这一路音量")
 	}
-	view.ClickAt(slider.X+slider.W*.3, slider.Y+slider.H/2)
+	view.ClickAt(ui.Point{X: slider.X + slider.W*.3, Y: slider.Y + slider.H/2})
 	if a.monitorVolume("bilibili:123") >= 45 || a.monitorVolume("douyu:456") != 60 {
 		t.Fatal("音量调整没有单独应用到这一路")
 	}
@@ -343,10 +346,10 @@ func TestMonitorLayoutAndRoomControls(t *testing.T) {
 			t.Fatalf("缺少 %s", label)
 		}
 		x, y := grip.X+grip.W/2, grip.Y+grip.H/2
-		view.Press(x, y)
-		view.Move(x+dx/2, y+dy/2)
-		view.Move(x+dx, y+dy)
-		view.Release(x+dx, y+dy)
+		view.Press(ui.Point{X: x, Y: y}, 0)
+		view.MoveTo(ui.Point{X: x + dx/2, Y: y + dy/2})
+		view.MoveTo(ui.Point{X: x + dx, Y: y + dy})
+		view.Release(ui.Point{X: x + dx, Y: y + dy})
 		view.Advance(25 * time.Millisecond)
 	}
 	drag("缩放 甲", -140, -150)
@@ -354,7 +357,7 @@ func TestMonitorLayoutAndRoomControls(t *testing.T) {
 	if math.Abs(float64(resized.W-(left.W-140))) > 1 || math.Abs(float64(resized.H-(left.H-150))) > 1 {
 		t.Fatalf("缩放没有跟随拖动距离：原 %+v，调整后 %+v", left, resized)
 	}
-	view.Move(resized.X+resized.W/2, resized.Y+resized.H/2)
+	view.MoveTo(ui.Point{X: resized.X + resized.W/2, Y: resized.Y + resized.H/2})
 	view.Advance(200 * time.Millisecond)
 	drag("移动 甲", 90, 65)
 	moved, _ := view.Find("监控画面 甲")
@@ -421,7 +424,7 @@ func TestMonitorNarrowTileCanAdjustVolumeFromRoomMenu(t *testing.T) {
 	if !ok {
 		t.Fatal("房间菜单没有打开音量滑块")
 	}
-	view.ClickAt(slider.X+slider.W*.25, slider.Y+slider.H/2)
+	view.ClickAt(ui.Point{X: slider.X + slider.W*.25, Y: slider.Y + slider.H/2})
 	if volume := a.monitorVolume(roomKey(second)); volume > 40 || a.monitorVolume(roomKey(first)) != 60 ||
 		a.monitorAudioEnabled(roomKey(second)) {
 		t.Fatalf("音量没有单独应用到静音的房间乙：%v", volume)
@@ -440,17 +443,17 @@ func TestMonitorDragFollowsPointerAfterHittingTheEdge(t *testing.T) {
 	a.setMonitorArrangement("2")
 	view := ui.NewTester(a.view, 1180, 780)
 	tile, _ := view.Find("监控画面 甲")
-	view.Move(tile.X+tile.W/2, tile.Y+tile.H/2)
+	view.MoveTo(ui.Point{X: tile.X + tile.W/2, Y: tile.Y + tile.H/2})
 	view.Advance(200 * time.Millisecond)
 	grip, ok := view.Find("移动 甲")
 	if !ok {
 		t.Fatal("缺少移动手柄")
 	}
 	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
-	view.Press(x, y)
-	view.Move(x-200, y)
-	view.Move(x+60, y)
-	view.Release(x+60, y)
+	view.Press(ui.Point{X: x, Y: y}, 0)
+	view.MoveTo(ui.Point{X: x - 200, Y: y})
+	view.MoveTo(ui.Point{X: x + 60, Y: y})
+	view.Release(ui.Point{X: x + 60, Y: y})
 	view.Advance(25 * time.Millisecond)
 	moved, _ := view.Find("监控画面 甲")
 	if math.Abs(float64(moved.X-tile.X-60)) > 1 {
@@ -496,7 +499,7 @@ func TestMonitorRoomReturnsThroughMonitorToOriginalPage(t *testing.T) {
 	if err := view.Click("监控室"); err != nil {
 		t.Fatal(err)
 	}
-	view.Move(550, 400)
+	view.MoveTo(ui.Point{X: 550, Y: 400})
 	view.Advance(220 * time.Millisecond)
 	if err := view.Click("直播间操作 · 甲"); err != nil {
 		t.Fatal(err)

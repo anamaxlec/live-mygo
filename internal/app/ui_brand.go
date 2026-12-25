@@ -3,6 +3,7 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	appassets "live-mygo/assets"
 	"live-mygo/internal/platforms"
@@ -44,13 +45,14 @@ func platformLogo(source platforms.Platform) *ui.SVG {
 	}
 }
 
-func sourceBadge(c *ui.Context, source platforms.Platform, compact bool) {
+func sourceBadge(source platforms.Platform, compact bool) {
+	c := ui.Current()
 	p := colors(c.Theme())
 	size, inset, logo := float32(30), float32(8), float32(23)
 	if compact {
 		size, inset, logo = 20, 4, 16
 	}
-	ui.Box(c.Key("source-badge")).Absolute().Top(inset).Left(inset).Size(size, size).Radius(size*.27).Center().Background(p.bg).Border(.5, p.line).Label("来源：" + source.Name()).Tooltip(source.Name()).Children(func() {
-		ui.Icon(c, platformLogo(source)).Size(logo, logo).TextColor(p.muted)
+	ui.Box().Key("source-badge").Style(s.Position(s.Absolute), s.Top(inset), s.Left(inset), s.Width(size), s.Height(size), s.Radius(size*.27), s.Align(s.Center), s.Justify(s.Center), s.Background(p.bg), s.BorderWidth(.5), s.BorderColor(p.line)).Label("来源：" + source.Name()).Tooltip(source.Name()).Children(func() {
+		ui.Icon(platformLogo(source)).Style(s.Width(logo), s.Height(logo), s.TextColor(p.muted))
 	})
 }

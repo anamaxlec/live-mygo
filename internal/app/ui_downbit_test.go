@@ -130,7 +130,7 @@ func TestCategorizedSettingsExposeExistingPreferences(t *testing.T) {
 	before := a.library.Preferences.ChatConnection
 	// Find 返回左侧文本；点击它右侧的实际 Switch。
 	row, _ := tester.Find("显示弹幕连接提示")
-	tester.ClickAt(row.X+row.W+25, row.Y+row.H/2)
+	tester.ClickAt(ui.Point{X: row.X + row.W + 25, Y: row.Y + row.H/2})
 	if a.library.Preferences.ChatConnection == before {
 		t.Fatal("完整设置页未写入原有偏好")
 	}
@@ -148,6 +148,7 @@ func TestFailedConnectionKeepsIdentityAndRecoveryActions(t *testing.T) {
 		t.Fatal("关闭弹幕连接提示后丢失房间加载状态")
 	}
 	a.busy, a.status = false, "房间未开播"
+	a.refreshUI()
 	tester.Frame()
 	for _, label := range []string{"同一个房间", "直播间未开播", "解析房间：房间未开播", "重新连接", "返回直播列表"} {
 		if _, ok := tester.Find(label); !ok {
@@ -182,6 +183,7 @@ func TestPlaybackConnectionCardFallsBackToVideoWhenChatIsHidden(t *testing.T) {
 	a.shown = true
 	a.stream = &platforms.Stream{Room: a.targetRoom}
 	a.chatRoomKey, a.chatStatus = roomKey(a.targetRoom), "弹幕服务连接失败"
+	a.refreshUI()
 	tester.Frame()
 	tester.Advance(300 * time.Millisecond)
 	if _, ok := tester.Find("直播间连接状态"); ok {
@@ -213,6 +215,7 @@ func TestConnectionLayerFadesWithoutMovingEmptyChat(t *testing.T) {
 	}
 	a.shown = false
 	a.busy = true
+	a.refreshUI()
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
 	during, _ := tester.Find("等一条新弹幕")
@@ -224,6 +227,7 @@ func TestConnectionLayerFadesWithoutMovingEmptyChat(t *testing.T) {
 	}
 	a.shown = true
 	a.busy = false
+	a.refreshUI()
 	tester.Frame()
 	tester.Advance(60 * time.Millisecond)
 	if _, ok := tester.Find("直播间连接状态"); !ok {

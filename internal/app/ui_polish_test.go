@@ -74,6 +74,7 @@ func TestDiscoveryShowsLiveGroupWhenMetadataArrives(t *testing.T) {
 	a.library.History = []platforms.Room{{Platform: platforms.Douyu, ID: "2", Title: "最近直播", Anchor: "最近主播"}}
 	tester := ui.NewTester(a.view, 1180, 780)
 	a.libraryRooms = map[string]platforms.Room{roomKey(fav): fav}
+	a.refreshUI()
 	tester.Frame()
 	tester.Frame()
 	live, ok := tester.Find("播放 关注主播 关注直播")
@@ -85,12 +86,13 @@ func TestDiscoveryShowsLiveGroupWhenMetadataArrives(t *testing.T) {
 func TestCompactChatUsesLessSpaceAndKeepsSuperChatEmphasis(t *testing.T) {
 	a := polishApp(t)
 	a.chatMessages = []platforms.ChatMessage{{ID: 1, User: "观众", Text: "紧凑消息"}, {ID: 2, User: "支持者", Text: "支持主播", Kind: "superchat", Price: 30}}
-	tester := ui.NewTester(func(c *ui.Context) { a.chatView(c, chatPanelWidth) }, 286, 700)
+	tester := ui.NewTester(a.component(func() { a.chatView(chatPanelWidth) }), 286, 700)
 	bubble, ok := tester.Find("观众：紧凑消息")
 	if !ok {
 		t.Fatal("气泡消息未显示")
 	}
 	a.library.Preferences.ChatCompact = true
+	a.refreshUI()
 	tester.Frame()
 	compact, ok := tester.Find("观众：紧凑消息")
 	if !ok || compact.H >= bubble.H-8 {
@@ -105,7 +107,7 @@ func TestHiddenControlsCanBeFocusedByKeyboardAndReleased(t *testing.T) {
 	a.page = "player"
 	a.focusMode = true
 	a.shown = true
-	a.controlsUntil = time.Now().Add(-time.Second)
+	a.controlsUntil = time.Unix(1_000_000, 0).Add(-time.Second)
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.Key(0, ui.KeyK)
 	tester.Advance(220 * time.Millisecond)
@@ -192,7 +194,7 @@ func TestRoomCardsDoNotShowDuplicateTitleTooltip(t *testing.T) {
 		if !ok {
 			t.Fatalf("缺少卡片 %q：%v", target.label, tester.Texts())
 		}
-		tester.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		tester.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 		tester.Advance(800 * time.Millisecond)
 		count := 0
 		for _, text := range tester.Texts() {
@@ -225,10 +227,10 @@ func TestUIPolishOverflowCategoryWideChatQuickSearchAndMonitorAudio(t *testing.T
 	// 2. 宽弹幕栏中气泡宽度应突破旧的 258 DIP 硬编码上限
 	chatApp := polishApp(t)
 	chatApp.targetRoom = platforms.Room{Platform: platforms.Huya, ID: "10188", Title: "宽弹幕测试"}
-	chatApp.chatList = ui.ListState{FollowEnd: true}
+	chatApp.chatList = roomListState{FollowEnd: true}
 	longText := "这是一条用于验证宽弹幕面板下气泡能够跟随面板宽度自然伸展而不被旧上限提前折行的测试弹幕内容"
 	chatApp.chatMessages = []platforms.ChatMessage{{ID: 1, User: "观众", Text: longText}}
-	chatView := ui.NewTester(func(c *ui.Context) { chatApp.chatView(c, 360) }, 360, 500)
+	chatView := ui.NewTester(func() { chatApp.chatView(360) }, 360, 500)
 	if _, ok := chatView.Find("弹幕"); !ok {
 		t.Fatal("虎牙弹幕顶栏缺少“弹幕”标题")
 	}
@@ -286,7 +288,7 @@ func TestChatListSmoothFollowAndAdaptiveBatching(t *testing.T) {
 
 	a := polishApp(t)
 	a.targetRoom = platforms.Room{Platform: platforms.Bilibili, ID: "100", Title: "平滑弹幕测试"}
-	a.chatList = ui.ListState{FollowEnd: true}
+	a.chatList = roomListState{FollowEnd: true}
 	for i := 1; i <= 20; i++ {
 		a.chatMessages = append(a.chatMessages, platforms.ChatMessage{
 			ID:   uint64(i),
@@ -295,7 +297,7 @@ func TestChatListSmoothFollowAndAdaptiveBatching(t *testing.T) {
 		})
 	}
 	a.chatNext = 20
-	view := ui.NewTester(func(c *ui.Context) { a.chatView(c, 300) }, 300, 420)
+	view := clockedTester(a.component(func() { a.chatView(300) }), 300, 420)
 	prevLast, ok := view.Find("观众20：第 20 条历史消息")
 	if !ok {
 		t.Fatal("初始最后一条弹幕未显示")
@@ -308,6 +310,7 @@ func TestChatListSmoothFollowAndAdaptiveBatching(t *testing.T) {
 		Text:     "刚刚发出的新弹幕",
 		Received: view.Now(),
 	})
+	a.refreshMessages()
 	view.Frame()
 	if !a.chatList.AtEnd() {
 		t.Fatal("新弹幕滑入期间列表应保持 AtEnd 状态")

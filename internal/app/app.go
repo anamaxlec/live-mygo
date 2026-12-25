@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
+
 	"log"
 	"os"
 	"path/filepath"
@@ -29,172 +29,182 @@ type options struct {
 	duration                     time.Duration
 	mute                         bool
 }
-type app struct {
-	companion       bool
-	companionBounds mygo.Rectangle
-	sleepTimer      *time.Timer
-	sleepUntil      time.Time
-	chatResizing    bool
-	chatDragPx      float32
-	chatDragWidth   float32
 
-	win                                    *mygo.Window
-	mediaFoundationWin                     *mygo.Window
-	surface                                player.VideoSurface
-	player                                 *player.Player
-	videoBitmap                            *ui.Bitmap
-	videoPix                               []byte
-	playerOps                              chan func(*player.Player)
-	vault                                  *accounts.Vault
-	client                                 *platforms.Client
-	ctx                                    context.Context
-	cancel                                 context.CancelFunc
-	resolveCancel                          context.CancelFunc
-	generation                             int
-	platformLabel, roomInput, qualityLabel string
-	status, title                          string
-	busy, shown, closing, clean            bool
-	volume                                 float64
-	stats                                  player.Stats
-	stream                                 *platforms.Stream
-	targetRoom                             platforms.Room
-	roomDanmaku, roomChatPanel             *bool
-	accountWin                             *mygo.Window
-	settings                               settingsState
-	quick                                  quickSearchState
-	categoryWin                            *mygo.Window
-	accountStatus                          map[platforms.Platform]string
-	opts                                   options
-	started                                time.Time
-	samples                                []player.Stats
-	firstFrameMS                           int64
-	decodedMS                              int64
-	renderedAtStart                        uint64
-	playStarted                            time.Time
-	page                                   string
-	library                                *library.State
-	catalog                                []platforms.Room
-	catalogPage                            int
-	catalogQuery, catalogError             string
-	catalogLoading, catalogMore            bool
-	catalogCancel                          context.CancelFunc
-	catalogGeneration                      int
-	homeCatalog                            homeCatalogState
-	grid                                   ui.ListState
-	categories                             map[platforms.Platform][]platforms.Category
-	categoryLoading                        map[platforms.Platform]bool
-	category                               platforms.Category
-	libraryPlatform                        string
-	focusMode                              bool
-	pausedOnLeave                          bool
-	chatCancel                             context.CancelFunc
-	chatGeneration                         int
-	chatRoomKey                            string
-	chatMessages                           []platforms.ChatMessage
-	chatDropped                            uint64
-	chatStatus                             string
-	chatList                               ui.ListState
-	chatNext                               uint64
-	iconSet, iconDark                      bool
-	covers                                 map[string]coverThumbnail
-	coverOrder                             []string
-	coverSlots                             chan struct{}
-	coverLoading                           map[string]bool
-	coverRetry                             map[string]time.Time
-	captionSlots                           chan struct{}
-	libraryRooms                           map[string]platforms.Room
-	libraryRefresh                         time.Time
-	libraryRefreshing                      bool
-	searchHandle                           ui.Handle
-	transportHandle                        ui.Handle
-	returnPage, toast                      string
-	controlsUntil                          time.Time
-	pointerX, pointerY                     float32
-	pointerIn                              bool
-	controlsHeld                           bool
-	controlsKeyboard                       bool
-	focusControls                          bool
-	pendingPage                            string
-	playControl                            ui.Handle
-	navWidth                               float32
-	navMeasured                            bool
-	navReturn                              uint64
-	skipBrowseEnterPage                    string
-	builtPage                              string
-	returnShrink                           bool
-	returnShrinkAt                         time.Time
-	returnFromOpen                         bool
-	returnImmersive                        bool
-	returnWasBusy                          bool
-	returnFrame                            *ui.Bitmap
-	returnCapture                          *time.Timer
-	cardOpenAt                             time.Time
-	cardOpenFrom                           ui.Rect
-	cardOpenFrames                         uint64
-	cardShatter                            cardShatterState
-	playerNavWidth, playerChatWidth        float32
-	snap                                   bool
-	snapNav, snapChat                      float32
-	nowCardBounds                          ui.Rect
-	qualityOpen, sourceOpen                bool
-	danmakuOpen, volumeOpen                bool
-	chatSettingsOpen                       bool
-	chatSeen                               uint64
-	chatRecent                             []recentChat
-	captions                               []flyingCaption
-	pendingCaptions                        []platforms.ChatMessage
-	danmakuTab                             int
-	chatOnlySC                             bool
-	filterWin                              *mygo.Window
-	filterDraft                            string
-	fitMode                                string
-	aspectBusy                             bool
-	aspectW, aspectH                       int
-	aspectTimer                            *time.Timer
-	resizeDeadline                         time.Time
-	minimized                              bool
-	preferencesTimer                       *time.Timer
-	preferencesDeadline                    time.Time
-	reconnectTimer                         *time.Timer
-	reconnectAttempts                      int
-	reconnectSources                       []string
-	recentFaults                           []diagnosticFault
-	diagnosticsExporting                   bool
-	updates                                releaseCheckState
-	chatFailureExpanded                    bool
-	favoriteEditor                         favoriteEditorState
-	favoriteGroup                          string
-	backupBusy                             bool
-	audioModeChanging                      bool
-	notificationTimer                      *time.Timer
-	notificationKnown                      map[string]bool
-	notificationLast                       time.Time
-	mediaCommandsOff                       func()
-	parent                                 *app
-	extraWindows                           []*app
-	sideViewer                             *app
-	monitorViewers                         []*app
-	monitorSaveTimer                       *time.Timer
-	monitorReturnPage                      string
-	monitorKey                             string
-	monitorSelected                        string
-	monitorVolumeRoom                      string
-	monitorDrag                            monitorDrag
-	monitorControlsUntil                   time.Time
-	immersive, watchButtonsHidden          bool
-	immersiveRestoreNav                    bool
-	sideFeatured                           bool
-	embedded                               bool
-	systemPicture                          systemPictureInPicture
-	mediaOwner                             *app
-	playerDone                             chan struct{}
-	captureBusy                            bool
-	recordingPath, lastCapturePath         string
-	recordingUntil                         time.Time
-	recordingTimer                         *time.Timer
-	chatClearRun                           uint64
-	chatClearActive                        bool
-	restartAfterClose                      bool
+type app struct {
+	channelState                  channelCardState
+	mainView, settingsPanel       viewState
+	chatRevision, captionRevision *ui.Signal[uint64]
+	monitorBarHeld                bool
+	companion                     bool
+	companionBounds               mygo.Rectangle
+	sleepTimer                    *time.Timer
+	sleepUntil                    time.Time
+	chatResizing                  bool
+	chatDragPx                    float32
+	chatDragWidth                 float32
+
+	win                                                        *mygo.Window
+	mediaFoundationWin                                         *mygo.Window
+	surface                                                    player.VideoSurface
+	player                                                     *player.Player
+	videoBitmap                                                *ui.Bitmap
+	videoPix                                                   []byte
+	playerOps                                                  chan func(*player.Player)
+	vault                                                      *accounts.Vault
+	client                                                     *platforms.Client
+	ctx                                                        context.Context
+	cancel                                                     context.CancelFunc
+	resolveCancel                                              context.CancelFunc
+	generation                                                 int
+	platformLabel, roomInput, qualityLabel                     string
+	status, title                                              string
+	busy, shown, closing, clean                                bool
+	volume                                                     float64
+	stats                                                      player.Stats
+	stream                                                     *platforms.Stream
+	targetRoom                                                 platforms.Room
+	roomDanmaku, roomChatPanel                                 *bool
+	accountWin                                                 *mygo.Window
+	settings                                                   settingsState
+	quick                                                      quickSearchState
+	categoryWin                                                *mygo.Window
+	accountStatus                                              map[platforms.Platform]string
+	opts                                                       options
+	started                                                    time.Time
+	samples                                                    []player.Stats
+	firstFrameMS                                               int64
+	decodedMS                                                  int64
+	renderedAtStart                                            uint64
+	playStarted                                                time.Time
+	page                                                       string
+	library                                                    *library.State
+	catalog                                                    []platforms.Room
+	catalogPage                                                int
+	catalogQuery, catalogError                                 string
+	catalogLoading, catalogMore                                bool
+	catalogCancel                                              context.CancelFunc
+	catalogGeneration                                          int
+	homeCatalog                                                homeCatalogState
+	grid                                                       roomListState
+	categories                                                 map[platforms.Platform][]platforms.Category
+	categoryLoading                                            map[platforms.Platform]bool
+	category                                                   platforms.Category
+	libraryPlatform                                            string
+	focusMode                                                  bool
+	pausedOnLeave                                              bool
+	chatCancel                                                 context.CancelFunc
+	chatGeneration                                             int
+	chatRoomKey                                                string
+	chatMessages                                               []platforms.ChatMessage
+	chatDropped                                                uint64
+	chatStatus                                                 string
+	chatList                                                   roomListState
+	chatNext                                                   uint64
+	iconSet, iconDark                                          bool
+	covers                                                     map[string]coverThumbnail
+	coverOrder                                                 []string
+	coverSlots                                                 chan struct{}
+	coverLoading                                               map[string]bool
+	coverReady                                                 map[string]*ui.Signal[*ui.Bitmap]
+	coverRetry                                                 map[string]time.Time
+	captionSlots                                               chan struct{}
+	libraryRooms                                               map[string]platforms.Room
+	libraryRefresh                                             time.Time
+	libraryRefreshing                                          bool
+	notificationRefresh, fullRefreshPending, favoritesLiveOnly bool
+	failedFavorites                                            map[string]bool
+	followWin                                                  *mygo.Window
+	followPlatform                                             platforms.Platform
+	searchHandle                                               ui.Element
+	transportHandle                                            ui.Element
+	returnPage, toast                                          string
+	controlsUntil                                              time.Time
+	pointerX, pointerY                                         float32
+	pointerIn                                                  bool
+	controlsHeld                                               bool
+	controlsKeyboard, focusVideo                               bool
+	focusControls                                              bool
+	pendingPage                                                string
+	playControl                                                ui.Element
+	navWidth                                                   float32
+	navMeasured                                                bool
+	navReturn                                                  uint64
+	skipBrowseEnterPage                                        string
+	builtPage                                                  string
+	returnShrink                                               bool
+	returnShrinkAt                                             time.Time
+	returnFromOpen                                             bool
+	returnImmersive                                            bool
+	returnWasBusy                                              bool
+	returnFrame                                                *ui.Bitmap
+	returnCapture                                              *time.Timer
+	cardOpenAt                                                 time.Time
+	cardOpenFrom                                               ui.Rect
+	cardOpenFrames                                             uint64
+	cardShatter                                                cardShatterState
+	playerNavWidth, playerChatWidth                            float32
+	snap                                                       bool
+	snapNav, snapChat                                          float32
+	nowCardBounds                                              ui.Rect
+	qualityOpen, sourceOpen                                    bool
+	danmakuOpen, volumeOpen                                    bool
+	chatSettingsOpen                                           bool
+	chatSeen                                                   uint64
+	chatRecent                                                 []recentChat
+	captions                                                   []flyingCaption
+	pendingCaptions                                            []platforms.ChatMessage
+	danmakuTab                                                 int
+	chatOnlySC                                                 bool
+	filterWin                                                  *mygo.Window
+	filterDraft                                                string
+	fitMode                                                    string
+	aspectBusy                                                 bool
+	aspectW, aspectH                                           int
+	aspectTimer                                                *time.Timer
+	resizeDeadline                                             time.Time
+	minimized                                                  bool
+	preferencesTimer                                           *time.Timer
+	preferencesDeadline                                        time.Time
+	reconnectTimer                                             *time.Timer
+	reconnectAttempts                                          int
+	reconnectSources                                           []string
+	recentFaults                                               []diagnosticFault
+	diagnosticsExporting                                       bool
+	updates                                                    releaseCheckState
+	chatFailureExpanded                                        bool
+	favoriteEditor                                             favoriteEditorState
+	favoriteGroup                                              string
+	backupBusy                                                 bool
+	audioModeChanging                                          bool
+	notificationTimer                                          *time.Timer
+	notificationKnown                                          map[string]bool
+	notificationLast                                           time.Time
+	mediaCommandsOff                                           func()
+	parent                                                     *app
+	extraWindows                                               []*app
+	sideViewer                                                 *app
+	monitorViewers                                             []*app
+	monitorSaveTimer                                           *time.Timer
+	monitorReturnPage                                          string
+	monitorKey                                                 string
+	monitorSelected                                            string
+	monitorVolumeRoom                                          string
+	monitorDrag                                                monitorDrag
+	monitorControlsUntil                                       time.Time
+	immersive, watchButtonsHidden                              bool
+	immersiveRestoreNav                                        bool
+	sideFeatured                                               bool
+	embedded                                                   bool
+	systemPicture                                              systemPictureInPicture
+	mediaOwner                                                 *app
+	playerDone                                                 chan struct{}
+	captureBusy                                                bool
+	recordingPath, lastCapturePath                             string
+	recordingUntil                                             time.Time
+	recordingTimer                                             *time.Timer
+	chatClearRun                                               uint64
+	chatClearActive                                            bool
+	restartAfterClose                                          bool
 }
 
 type systemSecrets struct{}
@@ -355,7 +365,7 @@ func (a *app) start() {
 		return
 	}
 	a.surface = s
-	s.SetFrameCallback(a.win.Invalidate)
+	a.bindVideoFrames()
 	a.playerDone = make(chan struct{})
 	go a.runPlayer(s)
 	a.refreshAccountStatus()
@@ -382,10 +392,17 @@ func (a *app) start() {
 func (a *app) runPlayer(surface player.VideoSurface) {
 	p, err := player.New(surface)
 	if err != nil {
-		a.win.Update(func() { a.status = err.Error(); a.toast = err.Error(); a.surface.Close(); close(a.playerDone) })
+		a.win.Update(func() {
+			defer a.refreshUI()
+			a.status = err.Error()
+			a.toast = err.Error()
+			a.surface.Close()
+			close(a.playerDone)
+		})
 		return
 	}
 	a.win.Update(func() {
+		defer a.refreshUI()
 		if a.closing {
 			return
 		}
@@ -414,7 +431,7 @@ func (a *app) runPlayer(surface player.VideoSurface) {
 		select {
 		case <-a.ctx.Done():
 			p.Close()
-			a.win.Update(func() { a.surface.Close(); close(a.playerDone) })
+			a.win.Update(func() { defer a.refreshUI(); a.surface.Close(); close(a.playerDone) })
 			return
 		case job := <-a.playerOps:
 			job(p)
@@ -432,6 +449,7 @@ func (a *app) doPlayer(operation func(*player.Player) error, after func(error)) 
 		err := operation(p)
 		if after != nil {
 			a.win.Update(func() {
+				defer a.refreshUI()
 				if !a.closing {
 					after(err)
 				}
@@ -541,6 +559,7 @@ func (a *app) resolveRoom(source platforms.Platform, input string, quality int, 
 			}
 		}
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if gen != a.generation || a.closing {
 				return
 			}
@@ -730,6 +749,12 @@ func (a *app) stop() {
 
 func (a *app) acceptStats(stats player.Stats) {
 	a.win.Update(func() {
+		before, status, shown, frame := a.stats, a.status, a.shown, a.firstFrameMS
+		defer func() {
+			if status != a.status || shown != a.shown || frame != a.firstFrameMS || stats.Paused != before.Paused || stats.Muted != before.Muted || stats.Width != before.Width || stats.Height != before.Height || stats.Visible != before.Visible {
+				a.refreshUI()
+			}
+		}()
 		if a.player == nil || a.closing {
 			return
 		}
@@ -859,6 +884,7 @@ func (a *app) quit() {
 			}
 		}
 		a.win.Update(func() {
+			defer a.refreshUI()
 			a.clean = true
 			if a.monitorKey != "" {
 				a.parent.removeMonitorViewer(a)
@@ -908,13 +934,17 @@ func (a *app) writeReport() {
 	}
 }
 
+var loginPlatforms = []platforms.Platform{platforms.Bilibili, platforms.Douyu, platforms.Huya, platforms.Douyin, platforms.Qie}
+
 func (a *app) refreshAccountStatus() {
-	for _, p := range []platforms.Platform{platforms.Bilibili, platforms.Douyu, platforms.Douyin, platforms.Qie} {
+	for _, p := range loginPlatforms {
 		cookies, err := a.vault.Load(p)
 		if err != nil {
 			a.accountStatus[p] = "读取失败"
 		} else if accounts.HasLogin(p, cookies) {
-			a.accountStatus[p] = fmt.Sprintf("已保存 · %d 项 Cookie", len(cookies))
+			a.accountStatus[p] = "已保存 · 尚未验证"
+		} else if cookies != nil {
+			a.accountStatus[p] = "登录已过期，请重新登录"
 		} else {
 			a.accountStatus[p] = "未登录"
 		}

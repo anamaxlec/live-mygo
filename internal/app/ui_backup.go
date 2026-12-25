@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
 )
@@ -22,26 +23,29 @@ var backupFormats = []string{
 	string(library.BackupSimpleSettings), string(library.BackupSimpleFollows), string(library.BackupPureFollows),
 }
 
-func (a *app) backupSettings(c *ui.Context) {
+func (a *app) backupSettings() {
+	c := ui.Current()
 	p := colors(c.Theme())
-	settingsGroup(c, "数据", func() {
-		settingsRow(c, "关注与偏好", func() {
-			if settingsAction(c, "导入").Label("导入并合并备份").Tooltip("自动识别 Live MyGo、Simple Live 和纯粹直播").Disabled(a.backupBusy).Clicked() {
+	settingsGroup("数据", func() {
+		settingsRow("关注与偏好", func() {
+			settingsAction("导入").Label("导入并合并备份").Tooltip("自动识别 Live MyGo、Simple Live 和纯粹直播").Disabled(a.backupBusy).OnClick(func() {
+				defer redraw()
 				a.importBackup()
-			}
-			if settingsAction(c, "导出").Label("导出备份").Tooltip("按所选格式导出，不含账号和历史").Disabled(a.backupBusy).Clicked() {
+			})
+			settingsAction("导出").Label("导出备份").Tooltip("按所选格式导出，不含账号和历史").Disabled(a.backupBusy).OnClick(func() {
+				defer redraw()
 				a.exportBackup()
-			}
+			})
 		})
 		if a.settings.backupFormat == "" {
 			a.settings.backupFormat = string(library.BackupNative)
 		}
-		settingsRow(c, "导出格式", func() {
-			ui.Select(c, &a.settings.backupFormat, backupFormats).Width(188).Height(settingsControlHeight).FontSize(12).Label("导出格式")
+		settingsRow("导出格式", func() {
+			selectValue(&a.settings.backupFormat, backupFormats).Style(s.Width(188), s.Height(settingsControlHeight), s.FontSize(12)).Label("导出格式")
 		})
-		a.backupLANSettings(c)
+		a.backupLANSettings()
 		if a.settings.message != "" {
-			ui.Text(c, a.settings.message).FontSize(11.5).TextColor(p.muted).MaxLines(3).Padding(0, 15, 12, 15)
+			ui.Text(a.settings.message).Style(s.FontSize(11.5), s.TextColor(p.muted), s.MaxLines(3), s.Padding(0, 15, 12, 15))
 		}
 	})
 }
@@ -57,6 +61,7 @@ func (a *app) backupMessage(message string) {
 		a.toast = message
 	}
 	if a.accountWin != nil && !a.accountWin.IsDestroyed() {
+		a.settingsPanel.refresh()
 		a.accountWin.Invalidate()
 	}
 }
@@ -91,6 +96,7 @@ func (a *app) exportBackup() {
 			err = os.WriteFile(path, append(data, '\n'), 0600)
 		}
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.closing {
 				return
 			}
@@ -136,6 +142,7 @@ func (a *app) importBackup() {
 			data, err = readBackupFile(paths[0])
 		}
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.closing {
 				return
 			}
@@ -168,7 +175,7 @@ func (a *app) applyBackup(data []byte) {
 	}
 	if report.Added+report.Existing > 0 {
 		a.favoriteGroup = ""
-		a.grid = ui.ListState{}
+		a.grid = roomListState{}
 		a.refreshFavorites(true)
 	}
 	message := fmt.Sprintf("已导入 %s，新增关注 %d 个，已有 %d 个，偏好 %d 项", report.Format, report.Added, report.Existing, report.Settings)
@@ -178,43 +185,51 @@ func (a *app) applyBackup(data []byte) {
 	a.finishBackup(message)
 }
 
-func (a *app) backupLANSettings(c *ui.Context) {
+func (a *app) backupLANSettings() {
+	c := ui.Current()
 	p := colors(c.Theme())
 	if a.settings.backupLAN == nil && len(a.settings.backupLANAddresses) > 1 {
 		if !slices.Contains(a.settings.backupLANAddresses, a.settings.backupLANAddress) {
 			a.settings.backupLANAddress = a.settings.backupLANAddresses[0]
 		}
-		settingsRow(c, "局域网地址", func() {
-			ui.Select(c, &a.settings.backupLANAddress, a.settings.backupLANAddresses).Width(188).Height(settingsControlHeight).FontSize(12).Label("局域网地址")
+		settingsRow("局域网地址", func() {
+			selectValue(&a.settings.backupLANAddress, a.settings.backupLANAddresses).Style(s.Width(188), s.Height(settingsControlHeight), s.FontSize(12)).Label("局域网地址")
 		})
 	}
-	settingsRow(c, "局域网互传", func() {
+	settingsRow("局域网互传", func() {
 		if transfer := a.settings.backupLAN; transfer != nil {
-			if settingsAction(c, "复制链接").Tooltip(transfer.URL).Clicked() {
+			settingsAction("复制链接").Tooltip(transfer.URL).OnClick(func() {
+				defer redraw()
 				mygo.Clipboard.WriteText(transfer.URL)
 				a.backupMessage("已复制互传链接")
-			}
-			if settingsAction(c, "结束").Clicked() {
+			})
+			settingsAction("结束").OnClick(func() {
+				defer redraw()
 				a.stopBackupLAN()
-			}
-		} else if settingsAction(c, "开启").Tooltip("在同一局域网的浏览器收发备份，链接有效 5 分钟").Disabled(a.backupBusy || len(a.settings.pendingLANBackup) > 0).Clicked() {
-			a.startBackupLAN()
+			})
+		} else {
+			settingsAction("开启").Tooltip("在同一局域网的浏览器收发备份，链接有效 5 分钟").Disabled(a.backupBusy || len(a.settings.pendingLANBackup) > 0).OnClick(func() {
+				defer redraw()
+				a.startBackupLAN()
+			})
 		}
 	})
 	if transfer := a.settings.backupLAN; transfer != nil {
-		ui.Text(c, transfer.URL).FontSize(11.5).TextColor(p.muted).MaxLines(2).Padding(0, 15, 12, 15)
+		ui.Text(transfer.URL).Style(s.FontSize(11.5), s.TextColor(p.muted), s.MaxLines(2), s.Padding(0, 15, 12, 15))
 	}
 	if len(a.settings.pendingLANBackup) > 0 {
-		settingsRow(c, "已收到备份", func() {
-			if settingsAction(c, "忽略").Clicked() {
+		settingsRow("已收到备份", func() {
+			settingsAction("忽略").OnClick(func() {
+				defer redraw()
 				a.settings.pendingLANBackup = nil
 				a.settings.message = ""
-			}
-			if settingsAction(c, "确认导入").Disabled(a.backupBusy).Clicked() {
+			})
+			settingsAction("确认导入").Disabled(a.backupBusy).OnClick(func() {
+				defer redraw()
 				data := a.settings.pendingLANBackup
 				a.settings.pendingLANBackup = nil
 				a.applyBackup(data)
-			}
+			})
 		})
 	}
 }
@@ -254,6 +269,7 @@ func (a *app) startBackupLAN() {
 			select {
 			case data := <-transfer.Uploads:
 				a.win.Update(func() {
+					defer a.refreshUI()
 					if !a.closing && a.settings.backupLAN == transfer {
 						a.settings.pendingLANBackup = data
 						a.backupMessage("已收到备份，请确认导入")
@@ -261,6 +277,7 @@ func (a *app) startBackupLAN() {
 				})
 			case <-transfer.Done:
 				a.win.Update(func() {
+					defer a.refreshUI()
 					if !a.closing && a.settings.backupLAN == transfer {
 						a.settings.backupLAN = nil
 						a.backupMessage("局域网互传已结束")

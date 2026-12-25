@@ -64,7 +64,7 @@ func TestQuickSearchHoverDoesNotOverrideKeyboardSelection(t *testing.T) {
 	if !ok {
 		t.Fatal("未找到第一条快捷搜索结果")
 	}
-	view.Move(first.X+first.W/2, first.Y+first.H/2)
+	view.MoveTo(ui.Point{X: first.X + first.W/2, Y: first.Y + first.H/2})
 	if a.quick.selected != 0 {
 		t.Fatalf("悬停第一条结果应选中索引 0，实际=%d", a.quick.selected)
 	}
@@ -81,7 +81,7 @@ func TestQuickSearchHoverDoesNotOverrideKeyboardSelection(t *testing.T) {
 		t.Fatalf("按回车应打开键盘选中的第二条结果：got=%+v", rooms)
 	}
 
-	view.Move(first.X+first.W/2+4, first.Y+first.H/2)
+	view.MoveTo(ui.Point{X: first.X + first.W/2 + 4, Y: first.Y + first.H/2})
 	if a.quick.selected != 0 {
 		t.Fatalf("指针实际移动后应重新选中悬停项：got=%d want=0", a.quick.selected)
 	}

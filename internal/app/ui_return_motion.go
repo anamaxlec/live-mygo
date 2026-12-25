@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -88,8 +89,14 @@ func (s returnToCardShape) mapRect(source ui.Rect) ui.Rect {
 	}
 }
 
+// 1.0 会缓存 Effect 的输入层，显式重绘变形，避免每帧重建播放页。
+func (fx returnToCardEffect) attach(sheet ui.Element) {
+	sheet.Effect(fx)
+	ui.OnFrame(func(f ui.Frame) bool { sheet.Repaint(); return fx.progressAt(f.Now) < 1 })
+}
 func (fx returnToCardEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
 	progress := fx.progressAt(p.Now())
+
 	if progress >= 1 {
 		return
 	}
@@ -101,15 +108,13 @@ func (fx returnToCardEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui
 	if fx.opening || fx.reversed {
 		opacity = cardOpeningOpacity(1 - t)
 	}
-	if !fx.opening {
-		p.AnimationFrameRate(60)
-	}
+
 	card := *fx.card
 	scale := p.Scale()
 	src := ui.Rect{X: inset.X, Y: inset.Y, W: box.W * scale, H: box.H * scale}
 	if fx.reduced || card.W <= 1 || card.H <= 1 {
 		// 减少动态效果时只做交接淡出，画面保持原位。
-		p.ImageRegion(content, src, box, ui.ImageOptions{Tint: ui.RGBA(255, 255, 255, 1-ui.EaseOut(t))})
+		p.ImageRegion(content, src, box, ui.ImageOptions{Tint: style.RGBA(255, 255, 255, 1-ui.EaseOut(t))})
 		return
 	}
 
@@ -117,7 +122,7 @@ func (fx returnToCardEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui
 	if opacity <= 0 {
 		return
 	}
-	tint := ui.ImageOptions{Tint: ui.RGBA(255, 255, 255, opacity)}
+	tint := ui.ImageOptions{Tint: style.RGBA(255, 255, 255, opacity)}
 	if shape.upper == shape.lower {
 		dst := box
 		if shape.upper == 1 {
@@ -144,7 +149,8 @@ func (fx returnToCardEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui
 	}
 }
 
-func (a *app) returnShrinkView(c *ui.Context) {
+func (a *app) returnShrinkView() {
+	c := ui.Current()
 	if !a.returnShrink {
 		return
 	}
@@ -157,7 +163,7 @@ func (a *app) returnShrinkView(c *ui.Context) {
 	}
 	if a.builtPage == "player" {
 		// 标题栏收到点击时，这一帧的播放页已经建好。
-		c.After(time.Millisecond)
+		schedule(c, time.Millisecond)
 		return
 	}
 	if a.returnShrinkAt.IsZero() {
@@ -172,7 +178,7 @@ func (a *app) returnShrinkView(c *ui.Context) {
 	remaining := duration - elapsed
 	if remaining <= 0 {
 		if !reduced && elapsed < returnCardCatchEnd {
-			c.After(returnCardCatchEnd - elapsed)
+			schedule(c, returnCardCatchEnd-elapsed)
 			return
 		}
 		a.returnShrink = false
@@ -181,15 +187,16 @@ func (a *app) returnShrinkView(c *ui.Context) {
 		a.normalMinimum()
 		return
 	}
-	c.After(remaining)
+	schedule(c, remaining)
 	if !reduced && elapsed < returnCardCatchStart {
-		c.After(returnCardCatchStart - elapsed)
+		schedule(c, returnCardCatchStart-elapsed)
 	}
 	fx := returnToCardEffect{start: a.returnShrinkAt, duration: duration, card: &a.nowCardBounds, reduced: reduced, reversed: a.returnFromOpen}
-	a.playerMotionSheet(c, fx, a.playerNavWidth, a.playerChatWidth, elapsed == 0)
+	a.playerMotionSheet(fx, a.playerNavWidth, a.playerChatWidth, elapsed < 17*time.Millisecond)
 }
 
-func (a *app) openFromCard(c *ui.Context, bounds ui.Rect) {
+func (a *app) openFromCard(bounds ui.Rect) {
+	c := ui.Current()
 	if a.page == "player" || !a.cardOpenAt.IsZero() || a.snap {
 		return
 	}
@@ -247,7 +254,8 @@ func (a *app) enterPlayerFromCard(animated bool) {
 	}
 }
 
-func (a *app) advanceCardOpen(c *ui.Context) {
+func (a *app) advanceCardOpen() {
+	c := ui.Current()
 	if a.cardOpenAt.IsZero() {
 		return
 	}
@@ -265,7 +273,7 @@ func (a *app) advanceCardOpen(c *ui.Context) {
 			return
 		}
 		if elapsed < 1500*time.Millisecond {
-			c.After(16 * time.Millisecond)
+			schedule(c, 16*time.Millisecond)
 			return
 		}
 	}
@@ -274,20 +282,22 @@ func (a *app) advanceCardOpen(c *ui.Context) {
 	a.fitWindowToVideo(true)
 }
 
-func (a *app) cardOpening(c *ui.Context) bool {
+func (a *app) cardOpening() bool {
+	c := ui.Current()
 	return a.page != "player" && !a.cardOpenAt.IsZero() && c.Now().After(a.cardOpenAt)
 }
 
-func (a *app) cardOpenChatWidth(c *ui.Context) float32 {
+func (a *app) cardOpenChatWidth() float32 {
 	if a.chatVisible() {
-		return a.chatWidth(c, 0)
+		return a.chatWidth(0)
 	}
 	return 0
 }
 
-func (a *app) reverseCardOpen(c *ui.Context) {
+func (a *app) reverseCardOpen() {
+	c := ui.Current()
 	progress := max(0, min(1, float32(c.Now().Sub(a.cardOpenAt))/float32(cardOpenDuration)))
-	a.playerNavWidth, a.playerChatWidth = 0, a.cardOpenChatWidth(c)
+	a.playerNavWidth, a.playerChatWidth = 0, a.cardOpenChatWidth()
 	a.finishBackToBrowse(nil)
 	if a.returnShrink {
 		a.returnFromOpen = true
@@ -300,53 +310,55 @@ func (a *app) reverseCardOpen(c *ui.Context) {
 	}
 }
 
-func (a *app) cardOpenView(c *ui.Context) {
+func (a *app) cardOpenView() {
+	c := ui.Current()
 	if a.page == "player" || a.cardOpenAt.IsZero() {
 		return
 	}
 	// 只重绘纹理不会更新命中区域，展开时也要重建跟随轮廓的返回按钮。
-	c.After(min(16*time.Millisecond, max(time.Millisecond, cardOpenDuration-c.Now().Sub(a.cardOpenAt))))
+	schedule(c, min(16*time.Millisecond, max(time.Millisecond, cardOpenDuration-c.Now().Sub(a.cardOpenAt))))
 	fx := returnToCardEffect{start: a.cardOpenAt, duration: cardOpenDuration, card: &a.cardOpenFrom, opening: true}
-	a.playerMotionSheet(c, fx, 0, a.cardOpenChatWidth(c), false)
+	a.playerMotionSheet(fx, 0, a.cardOpenChatWidth(), false)
 }
 
-func (a *app) playerMotionSheet(c *ui.Context, fx returnToCardEffect, nav, chat float32, initial bool) {
-	width, height := c.Size()
+func (a *app) playerMotionSheet(fx returnToCardEffect, nav, chat float32, initial bool) {
+	c := ui.Current()
+	width, height := viewSize(c)
 	p := colors(c.Theme())
 	header := a.watchHeaderTarget()
 	if a.returnShrink && a.returnImmersive {
 		header = 0
 	}
 	a.snap, a.snapNav, a.snapChat = true, nav, chat
-	ui.Overlay(c, func() {
-		sheet := ui.Box(c.Key("return-to-card")).Absolute().Left(0).Top(0).Size(width, height).Background(p.bg).Clip()
+	ui.Overlay(func() {
+		sheet := ui.Box().Key("return-to-card").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(width), style.Height(height), style.Background(p.bg), style.Overflow(style.Clip))
 		if initial {
 			// 交接的首帧直接绘制完整播放页，下一帧才开始取纹理变形。
-			c.After(time.Millisecond)
+			schedule(c, 18*time.Millisecond)
 		} else {
-			sheet.Cache().Effect(fx)
+			fx.attach(sheet.Cache())
 		}
 		sheet.Children(func() {
-			ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-				a.desktopSidebar(c, a.snapNav, p)
-				ui.Box(c).Grow(1).MinWidth(0).Children(func() { a.contentView(c, header) })
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+				a.desktopSidebar(a.snapNav, p)
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { a.contentView(header) })
 			})
 			if header > 0 {
-				ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(watchHeaderHeight).Children(func() { a.watchHeader(c) })
+				ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Height(watchHeaderHeight)).Children(func() { a.watchHeader() })
 			}
 		})
 		// 变形中的页面不接收点击，只开放随轮廓移动的返回按钮。
-		ui.Box(c).Absolute().Fill().Role(ui.RoleNone)
+		ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).Role(ui.RoleNone)
 		if fx.opening && fx.progressAt(c.Now()) >= .075 && width > 0 && height > 0 {
 			shape := cardShapeAt(ui.Rect{W: width, H: height}, *fx.card, 1-fx.progressAt(c.Now()))
-			back := shape.mapRect(ui.Rect{X: watchHeaderInset(c) + watchBackOffset, Y: (watchHeaderHeight - 30) / 2, W: 30, H: 30})
-			button := ui.ButtonBase(c.Key("opening-back")).Absolute().Left(back.X).Top(back.Y).Size(back.W, back.H).
-				Background(ui.Transparent).FocusRing(false).Label("返回列表 · Esc")
+			back := shape.mapRect(ui.Rect{X: watchHeaderInset() + watchBackOffset, Y: (watchHeaderHeight - 30) / 2, W: 30, H: 30})
+			button := ui.ButtonBase().Key("opening-back").Style(style.Position(style.Absolute), style.Left(back.X), style.Top(back.Y), style.Width(back.W), style.Height(back.H), style.Background(style.Transparent)).FocusRing(false).Label("返回列表 · Esc")
 			// 按下时命中移动中的按钮，松开时它可能已经滑出了指针下方。
-			if button.Pressed() || button.Clicked() {
-				a.backToBrowse(c)
-				c.After(time.Millisecond)
-			}
+			button.OnClick(func() {
+				defer redraw()
+				a.backToBrowse()
+				schedule(c, time.Millisecond)
+			})
 		}
 	})
 	a.snap = false

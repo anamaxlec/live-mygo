@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	xdraw "golang.org/x/image/draw"
 )
@@ -110,15 +111,17 @@ func main() {
 		panic(err)
 	}
 	mascot := ui.MustParseSVG(body)
-	mascotPreview := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Image(c, mascot).Fill().Fit(ui.Contain)
+	mascotPreview := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+		ui.Image(mascot).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
 	}, 246, 246)
 	save("assets/mascot/body.png", mascotPreview.Image())
 	source := ui.MustParseSVG(data)
-	preview := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Image(c, source).Fill().Fit(ui.Contain)
+	preview := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+		ui.Image(source).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
 	}, 1024, 1024)
 	img := preview.Image()
 	save("assets/app-icon.png", img)
@@ -126,9 +129,10 @@ func main() {
 	if err = os.WriteFile("assets/app-icon-dark.svg", []byte(darkSource), 0644); err != nil {
 		panic(err)
 	}
-	darkPreview := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Image(c, ui.MustParseSVG([]byte(darkSource))).Fill().Fit(ui.Contain)
+	darkPreview := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+		ui.Image(ui.MustParseSVG([]byte(darkSource))).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
 	}, 1024, 1024)
 	save("assets/app-icon-dark.png", darkPreview.Image())
 	for _, size := range []int{16, 32, 128, 256, 512} {

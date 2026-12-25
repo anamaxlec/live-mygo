@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/platforms"
 	"live-mygo/internal/player"
@@ -33,13 +34,13 @@ func (a *app) canAddSideRoom(room platforms.Room) bool {
 		(a.hasSideViewer() && a.secondaryViewer().player != nil || a.sideViewer == nil && len(a.extraWindows) < maxExtraWindows)
 }
 
-func (a *app) openSideRoom(c *ui.Context, room platforms.Room) {
+func (a *app) openSideRoom(room platforms.Room) {
 	if !a.canAddSideRoom(room) {
 		a.toast = "请先播放一场直播，再添加另一场"
 		return
 	}
 	if a.page != "player" {
-		a.openFromCard(c, ui.Rect{})
+		a.openFromCard(ui.Rect{})
 	}
 	if a.hasSideViewer() {
 		a.secondaryViewer().playRoomHere(room)
@@ -57,7 +58,7 @@ func (a *app) openSideRoom(c *ui.Context, room platforms.Room) {
 			return
 		}
 		child.surface = surface
-		surface.SetFrameCallback(a.win.Invalidate)
+		child.bindVideoFrames()
 		child.playerDone = make(chan struct{})
 		child.status = "正在连接直播间"
 		a.sideViewer = child
@@ -123,10 +124,11 @@ func splitVideoWidths(width float32) (primary, secondary float32) {
 	return max(1, width-secondary-splitVideoGap), secondary
 }
 
-func (a *app) splitVideoView(c *ui.Context, frame ui.Rect, floatingHeader bool) {
+func (a *app) splitVideoView(frame ui.Rect, floatingHeader bool) {
+	c := ui.Current()
 	primary := a.featuredViewer()
 	if a.snap || !a.hasSideViewer() {
-		a.videoView(c, frame, floatingHeader)
+		a.videoView(frame, floatingHeader)
 		return
 	}
 	secondary := a.secondaryViewer()
@@ -138,58 +140,63 @@ func (a *app) splitVideoView(c *ui.Context, frame ui.Rect, floatingHeader bool) 
 	if secondary.surface != nil && secondary.player != nil {
 		secondary.surface.SetCorners(0, false)
 	}
-	primary.videoView(c, frame, floatingHeader)
-	ui.Box(c).Width(splitVideoGap).FillHeight().Shrink(0).Background(colors(c.Theme()).line)
+	primary.videoView(frame, floatingHeader)
+	ui.Box().Style(s.Width(splitVideoGap), s.Height(s.Fill), s.NoShrink(true), s.Background(colors(c.Theme()).line))
 	secondaryFrame := ui.Rect{X: frame.X + frame.W + splitVideoGap, Y: frame.Y, W: width, H: frame.H}
-	a.secondaryVideoView(c, secondary, secondaryFrame)
+	a.secondaryVideoView(secondary, secondaryFrame)
 }
 
-func (a *app) secondaryVideoView(c *ui.Context, viewer *app, frame ui.Rect) {
+func (a *app) secondaryVideoView(viewer *app, frame ui.Rect) {
+	c := ui.Current()
 	viewer.takeVideoFrame()
-	video := ui.Box(c.Key("secondary-video")).Width(frame.W).FillHeight().Shrink(0).Clip().Label("副画面")
+	video := ui.Box().Key("secondary-video").Style(s.Width(frame.W), s.Height(s.Fill), s.NoShrink(true), s.Overflow(s.Clip)).Label("副画面")
 	if runtime.GOOS == "windows" || viewer.waitingForVideo() || viewer.audioOnly() {
-		video.Background(ui.Hex("#0b0b0e"))
+		video.Style(s.Background(s.Hex("#0b0b0e")))
 	}
-	if room, ok := a.readLiveLinkDrop(video); ok {
-		a.openSideRoom(c, room)
-	}
+	a.watchLinkDrop(video, func(r platforms.Room) { a.openSideRoom(r) })
 	video.Children(func() {
 		if viewer.videoBitmap != nil && !viewer.waitingForVideo() && !viewer.audioOnly() {
-			ui.Image(c, viewer.videoBitmap).Absolute().Fill().Fit(ui.FillBox).PassThrough()
+			ui.Image(viewer.videoBitmap).Fit(ui.FillBox).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true)
 		}
 		if viewer.waitingForVideo() || viewer.audioOnly() {
-			ui.Column(c).Fill().Center().Gap(8).Padding(10).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(10)).Children(func() {
 				status := viewer.status
 				if viewer.audioOnly() && viewer.shown {
 					status = "只听声音"
 				}
-				ui.Text(c, status).FontSize(12).MaxLines(3).TextColor(ui.RGBA(255, 255, 255, .85))
-				if !viewer.busy && !viewer.shown && viewer.player != nil && ui.Button(c, "重连副画面").Clicked() {
-					viewer.reloadStream()
+				ui.Text(status).Style(s.FontSize(12), s.MaxLines(3), s.TextColor(s.RGBA(255, 255, 255, .85)))
+				if !viewer.busy && !viewer.shown && viewer.player != nil {
+					ui.Button("重连副画面").OnClick(func() {
+						defer redraw()
+						viewer.reloadStream()
+					})
 				}
 			})
 		}
-		ui.Row(c).Absolute().Top(10).Left(10).Right(10).Height(36).PaddingX(6).Gap(4).AlignItems(ui.Center).Radius(8).Background(ui.RGBA(15, 15, 18, .78)).Children(func() {
-			ui.Text(c, viewer.title).Grow(1).MinWidth(0).FontSize(12).SingleLine().TextColor(ui.RGB(255, 255, 255))
+		ui.Row().Style(s.Position(s.Absolute), s.Top(10), s.Left(10), s.Right(10), s.Height(36), s.Padding(0, 6, 0, 6), s.Gap(4), s.Align(s.Center), s.Radius(8), s.Background(s.RGBA(15, 15, 18, .78))).Children(func() {
+			ui.Text(viewer.title).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.SingleLine(true), s.TextColor(s.RGB(255, 255, 255)))
 			sound := iconVolume
 			if viewer.stats.Muted || viewer.volume == 0 {
 				sound = iconMuted
 			}
-			if viewer.mediaButton(c, sound, "切换副画面声音").Disabled(!viewer.shown).Clicked() {
+			viewer.mediaButton(sound, "切换副画面声音").Disabled(!viewer.shown).OnClick(func() {
+				defer redraw()
 				viewer.toggleMute()
-			}
-			if viewer.mediaButton(c, iconSwap, "交换主副画面").Disabled(!viewer.shown).Clicked() {
+			})
+			viewer.mediaButton(iconSwap, "交换主副画面").Disabled(!viewer.shown).OnClick(func() {
+				defer redraw()
 				a.swapFeaturedViewer()
-			}
-			if viewer.mediaButton(c, iconClose, "退出双画面，保留最初的直播").Clicked() {
+			})
+			viewer.mediaButton(iconClose, "退出双画面，保留最初的直播").OnClick(func() {
+				defer redraw()
 				a.closeSideViewer(true)
-			}
+			})
 		})
 	})
 	if viewer.surface != nil && viewer.player != nil && !viewer.closing {
-		_, height := c.Size()
+		_, height := viewSize(c)
 		if !viewer.surface.SetBounds(float64(frame.X), float64(frame.Y), float64(frame.W), float64(frame.H), float64(height)) {
-			c.After(12 * time.Millisecond)
+			schedule(c, 12*time.Millisecond)
 		}
 		viewer.surface.Show(viewer.surfaceShouldShow())
 	}

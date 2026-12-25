@@ -52,6 +52,7 @@ func (a *app) scheduleReconnect() {
 	a.revealControls()
 	a.reconnectTimer = time.AfterFunc(delay, func() {
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if a.closing || a.generation != gen {
 				return
 			}

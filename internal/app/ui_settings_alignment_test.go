@@ -16,11 +16,11 @@ func TestSettingsActionsMatchLabelInsetTypeAndRowHeight(t *testing.T) {
 		for _, chat := range []bool{false, true} {
 			a := polishApp(t)
 			a.danmakuTab = 2
-			tester := ui.NewTester(func(c *ui.Context) {
+			tester := ui.NewTester(func() {
 				if chat {
-					a.chatSettingsContent(c, full)
+					a.chatSettingsContent(full)
 				} else {
-					a.barrageSettings(c, full)
+					a.barrageSettings(full)
 				}
 			}, 560, 1000)
 			label, ok := tester.Find("过滤重复消息")
@@ -49,7 +49,7 @@ func TestFullSettingsUseOneTextColumnAcrossCategories(t *testing.T) {
 			a := polishApp(t)
 			a.accountStatus = map[platforms.Platform]string{platforms.Bilibili: "已保存"}
 			a.settings.manual = true
-			tester := ui.NewTester(a.settingsView, size[0], size[1])
+			tester := ui.NewTester(a.settingsView, float32(size[0]), float32(size[1]))
 			tester.SetDark(dark)
 			for _, tc := range []struct {
 				tab, section int
@@ -65,6 +65,7 @@ func TestFullSettingsUseOneTextColumnAcrossCategories(t *testing.T) {
 				{settingsAbout, 0, []string{"更新通道", "应用更新", "播放诊断"}, []string{"检查软件更新", "导出诊断报告"}},
 			} {
 				a.settings.tab, a.danmakuTab = tc.tab, tc.section
+				a.settingsPanel.refresh()
 				tester.Frame()
 				tester.Advance(250 * time.Millisecond)
 				for _, label := range tc.labels {

@@ -4,6 +4,7 @@ package app
 
 import (
 	"github.com/egoist/mygo"
+
 	"github.com/egoist/mygo/ui"
 	"live-mygo/internal/library"
 	"time"
@@ -13,16 +14,17 @@ func (a *app) customAppearance() bool {
 	return a.library != nil && a.library.Preferences.Appearance != "system" && a.library.Preferences.Appearance != ""
 }
 
-func (a *app) applyTheme(c *ui.Context) {
+func (a *app) applyTheme() {
+	c := ui.Current()
 	if !a.customAppearance() {
 		return
 	}
-	base := c.Theme()
+
 	t := ui.LightTheme()
 	if a.library.Preferences.Appearance == "dark" {
 		t = ui.DarkTheme()
 	}
-	t.Accent, t.AccentHover, t.AccentPressed, t.Focus = base.Accent, base.AccentHover, base.AccentPressed, base.Focus
+	t.Accent, t.AccentHover, t.AccentPressed, t.Focus = c.Theme().Accent, c.Theme().AccentHover, c.Theme().AccentPressed, c.Theme().Focus
 	c.SetTheme(t)
 }
 
@@ -34,6 +36,7 @@ func (a *app) savePreferences(next library.Preferences) bool {
 	if err := a.library.SetPreferences(next); err != nil {
 		a.toast = "偏好设置未能保存"
 		if a.win != nil {
+			a.refreshUI()
 			a.win.Invalidate()
 		}
 		return false
@@ -85,9 +88,11 @@ func (a *app) applyLocalPreferences(before, next library.Preferences) {
 	}
 	a.updateCaptionPreferences(before, next)
 	if a.win != nil {
+		a.refreshUI()
 		a.win.Invalidate()
 	}
 	if a.accountWin != nil && !a.accountWin.IsDestroyed() {
+		a.settingsPanel.refresh()
 		a.accountWin.Invalidate()
 	}
 	if a.filterWin != nil && !a.filterWin.IsDestroyed() {
@@ -144,9 +149,12 @@ func (a *app) previewPreferences(next library.Preferences) {
 	if a.win == nil {
 		return
 	}
-	a.win.Invalidate()
+	if sig := a.captionRevision; sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
 	a.preferencesTimer = time.AfterFunc(250*time.Millisecond, func() {
 		a.win.Update(func() {
+			defer a.refreshUI()
 			if !a.closing && !time.Now().Before(a.preferencesDeadline) {
 				a.savePreferences(a.library.Preferences)
 			}

@@ -51,9 +51,10 @@ func (a *app) roomPreferencesMenu(m *ui.Menu) {
 	}
 	if _, saved := a.library.Preferences.RoomPlayback[roomKey(a.targetRoom)]; saved {
 		m.Separator()
-		if m.Item("清除此直播间的观看设置").Chosen() {
+		m.Item("清除此直播间的观看设置").OnClick(func() {
+			defer redraw()
 			a.clearRoomPlayback()
-		}
+		})
 	}
 }
 

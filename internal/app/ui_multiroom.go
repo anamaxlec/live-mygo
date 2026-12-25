@@ -123,7 +123,7 @@ func (a *app) openExtraRoom(room platforms.Room) {
 	}
 	child.surface = surface
 	surface.SetWindowButtonsVisible(false)
-	surface.SetFrameCallback(child.win.Invalidate)
+	child.bindVideoFrames()
 	child.playerDone = make(chan struct{})
 	root.extraWindows = append(root.extraWindows, child)
 	child.refreshAccountStatus()

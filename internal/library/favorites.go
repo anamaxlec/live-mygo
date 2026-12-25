@@ -63,3 +63,18 @@ func (s *State) FavoriteGroups() []string {
 	sort.Strings(result)
 	return result
 }
+
+// ImportFavorites 只合并房间，沿用备份导入的去重、单次落盘和失败回滚逻辑。
+func (s *State) ImportFavorites(rooms []platforms.Room) (int, error) {
+	for _, r := range rooms {
+		p, id, err := platforms.ParseRoom(r.Platform, r.ID)
+		if err != nil || p != r.Platform || id != r.ID {
+			return 0, errors.New("无效的直播间")
+		}
+	}
+	var report ImportReport
+	if err := s.mergeBackup(backupPayload{Favorites: rooms}, &report); err != nil {
+		return 0, err
+	}
+	return report.Added, nil
+}

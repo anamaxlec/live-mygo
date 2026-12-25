@@ -19,25 +19,28 @@ func shortcutLabel(label string) string {
 	return label
 }
 
-func titlebarRight(c *ui.Context, inset float32) float32 {
-	if right := c.TitleBar().Right; right > 0 {
+func titlebarRight(inset float32) float32 {
+	c := ui.Current()
+	if right := c.TitleBar().Get().Right; right > 0 {
 		return max(inset, right+12)
 	}
 	return inset
 }
 
-func titlebarLeft(c *ui.Context) float32 {
+func titlebarLeft() float32 {
+	c := ui.Current()
 	if runtime.GOOS == "windows" {
-		return max(12, c.TitleBar().Left+14)
+		return max(12, c.TitleBar().Get().Left+14)
 	}
-	return max(100, c.TitleBar().Left+14)
+	return max(100, c.TitleBar().Get().Left+14)
 }
 
-func browseSidebarLeft(c *ui.Context) float32 {
+func browseSidebarLeft() float32 {
+	c := ui.Current()
 	if runtime.GOOS == "windows" {
-		return max(17, c.TitleBar().Left+14)
+		return max(17, c.TitleBar().Get().Left+14)
 	}
-	return titlebarLeft(c)
+	return titlebarLeft()
 }
 
 func (a *app) normalMinimum() {

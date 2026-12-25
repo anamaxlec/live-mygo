@@ -18,7 +18,7 @@ func clickPreferenceSwitch(t *testing.T, tester *ui.Tester, label string) {
 	if !found {
 		t.Fatalf("缺少设置 %q", label)
 	}
-	tester.ClickAt(row.X+row.W+25, row.Y+row.H/2)
+	tester.ClickAt(ui.Point{X: row.X + row.W + 25, Y: row.Y + row.H/2})
 }
 
 func TestWelcomeShowsLoginGuideAndCanGoStraightToHome(t *testing.T) {

@@ -33,3 +33,24 @@ func (a *app) takeVideoFrame() {
 	}
 	a.videoPix = pix
 }
+
+func (a *app) bindVideoFrames() {
+	win, surface := a.win, a.surface
+	if _, ok := surface.(player.FrameSource); !ok {
+		surface.SetFrameCallback(win.Invalidate)
+		return
+	}
+	surface.SetFrameCallback(func() {
+		win.Update(func() {
+			if a.closing || a.surface != surface {
+				return
+			}
+			first := a.videoBitmap == nil
+			a.takeVideoFrame()
+			if first && a.videoBitmap != nil {
+				a.refreshUI()
+			}
+			win.Invalidate()
+		})
+	})
+}

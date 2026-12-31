@@ -1,10 +1,10 @@
 # MyGo 技术参考
 
-项目锁定 `github.com/egoist/mygo v1.0.0-beta.16`。本目录的 [mygo/](mygo/README.md) 保留提交 `b02f13981d96` 的历史文档快照与 [MIT 许可证](mygo/MYGO-LICENSE)。核对当前 API 和行为时使用 [v1.0.0-beta.16 源码与文档](https://github.com/egoist/mygo/tree/v1.0.0-beta.16)。
+项目锁定 `github.com/egoist/mygo v1.0.0-beta.19`。本目录的 [mygo/](mygo/README.md) 保留提交 `b02f13981d96` 的历史文档快照与 [MIT 许可证](mygo/MYGO-LICENSE)。核对当前 API 和行为时使用 [v1.0.0-beta.19 源码与文档](https://github.com/egoist/mygo/tree/v1.0.0-beta.19)。
 
-[v1.0.0-beta.16 发布说明](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.16) · [在线文档](https://mygo.egoist.dev/)
+[v1.0.0-beta.19 发布说明](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.19) · [在线文档](https://mygo.egoist.dev/)
 
-桌面 UI 已迁移到 [1.0 的保留模式和信号 API](https://github.com/egoist/mygo/blob/v1.0.0-beta.16/docs/ui/migration.md)。窗口通过 `mountView` 跟踪尺寸、主题和页面更新，输入、弹窗和封面加载使用局部信号。旧版文档中的 `ui.Context` 参数和样式链不再适用。
+桌面 UI 已迁移到 [1.0 的保留模式和信号 API](https://github.com/egoist/mygo/blob/v1.0.0-beta.19/docs/ui/migration.md)。窗口通过 `mountView` 跟踪尺寸、主题和页面更新，输入、弹窗和封面加载使用局部信号。旧版文档中的 `ui.Context` 参数和样式链不再适用。
 
 以下历史文档可用于定位 Windows 适配的概念。具体接口以锁定版本为准。
 

@@ -3,6 +3,7 @@
 package app
 
 import (
+	"image"
 	"math"
 	"strings"
 	"sync/atomic"
@@ -37,7 +38,7 @@ func spriteStyle(p library.Preferences) captionStyle {
 }
 
 // 每条弹幕复用当前样式的 2× 字图，正常动画帧仅移动一张纹理。
-// 字体栅格化留在单个后台槽中，避免 MyGo 共享字形图集被并发读写。
+// 字体栅格化由主线程分批完成（见 drainCaptionJobs），避免后台 goroutine 并发调用 ui.Render。
 type captionSprite struct {
 	bitmap        atomic.Pointer[ui.Bitmap]
 	width, height float32
@@ -45,13 +46,19 @@ type captionSprite struct {
 }
 
 func renderCaptionSprite(text string, w, h float32, color s.Color, prefs library.Preferences) *ui.Bitmap {
+	return ui.NewBitmap(renderCaptionImage(text, w, h, color, prefs))
+}
+
+// renderCaptionImage 离屏栅格化弹幕字图。MyGo 1.0 的 ui.Render 会建视图并改动
+// 全局上下文栈，文档要求只能在窗口所在的主线程调用；因此字图渲染必须由主线程
+// 处理器分批执行（见 drainCaptionJobs），不能在后台 goroutine 里并发调用。
+func renderCaptionImage(text string, w, h float32, color s.Color, prefs library.Preferences) *image.RGBA {
 	const pad float32 = 4
-	img := ui.Render(func() {
+	return ui.Render(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(s.Transparent))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) { paintCaption(p, r.X+pad, r.Y+pad, text, color, prefs) })
 	}, int(math.Ceil(float64(w+pad*2))), int(math.Ceil(float64(h+pad*2))), 2)
-	return ui.NewBitmap(img)
 }
 
 type spriteJob struct {
@@ -64,35 +71,108 @@ type spriteJob struct {
 
 const captionQueueSize = 128
 
-// captionSprite 把字图栅格化交给单个常驻后台 worker（串行保护共享字体图集）。
-// 队列有界：积压满时直接丢弃新字图任务，画面回退为即时绘制文字，不再拉起 goroutine 洪峰。
+type captionCacheKey struct {
+	text  string
+	color s.Color
+	style captionStyle
+}
+
+func newCaptionSprite(w, h float32, style captionStyle) *captionSprite {
+	return &captionSprite{width: float32(math.Ceil(float64(w + 8))), height: float32(math.Ceil(float64(h + 8))), style: style}
+}
+
+// captionSprite 把字图栅格化排给主线程窗口处理器分批完成。
+// 重复弹幕复用有界缓存中的字图；队列有界，积压满时直接丢弃新字图任务，画面回退为即时绘制文字。
 func (a *app) captionSprite(text string, w, h float32, color s.Color, prefs library.Preferences) *captionSprite {
 	style := spriteStyle(prefs)
-	sprite := &captionSprite{width: float32(math.Ceil(float64(w + 8))), height: float32(math.Ceil(float64(h + 8))), style: style}
-	if a.ctx == nil {
+	if a.closing {
+		return newCaptionSprite(w, h, style)
+	}
+	if a.ctx == nil || a.win == nil && a.captionPost == nil {
+		sprite := newCaptionSprite(w, h, style)
 		sprite.bitmap.Store(renderCaptionSprite(text, w, h, color, prefs))
 		return sprite
 	}
-	if a.captionQueue == nil {
-		a.captionQueue = make(chan spriteJob, captionQueueSize)
-		queue := a.captionQueue
-		ctx := a.ctx
-		go func() {
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case job := <-queue:
-					job.sprite.bitmap.Store(renderCaptionSprite(job.text, job.w, job.h, job.color, job.prefs))
-				}
-			}
-		}()
+	key := captionCacheKey{text: text, color: color, style: style}
+	a.captionMu.Lock()
+	if cached, ok := a.captionCache[key]; ok {
+		a.captionMu.Unlock()
+		return cached
 	}
-	select {
-	case a.captionQueue <- spriteJob{sprite: sprite, text: text, w: w, h: h, color: color, prefs: prefs}:
-	default:
+	sprite := newCaptionSprite(w, h, style)
+	if len(a.captionJobs) >= captionQueueSize {
+		a.captionMu.Unlock()
+		return sprite
+	}
+	if len(a.captionCache) >= captionQueueSize {
+		clear(a.captionCache)
+	}
+	if a.captionCache == nil {
+		a.captionCache = make(map[captionCacheKey]*captionSprite, captionQueueSize)
+	}
+	a.captionCache[key] = sprite
+	a.captionJobs = append(a.captionJobs, spriteJob{sprite: sprite, text: text, w: w, h: h, color: color, prefs: prefs})
+	schedule := !a.captionScheduled
+	a.captionScheduled = true
+	a.captionMu.Unlock()
+	if schedule {
+		a.scheduleCaptionDrain()
 	}
 	return sprite
+}
+
+func (a *app) scheduleCaptionDrain() {
+	post := a.captionPost
+	if post == nil && a.win != nil {
+		post = a.win.Update
+	}
+	if post == nil {
+		a.drainCaptionJobs()
+		return
+	}
+	post(a.drainCaptionJobs)
+}
+
+// drainCaptionJobs 在主线程分批渲染字图；每批最多占用约 2.5 ms，余下的让出后再来，
+// 避免直播高峰一次性卡住界面。
+func (a *app) drainCaptionJobs() {
+	if a.closing {
+		a.captionMu.Lock()
+		clear(a.captionJobs)
+		a.captionJobs = nil
+		clear(a.captionCache)
+		a.captionCache = nil
+		a.captionScheduled = false
+		a.captionMu.Unlock()
+		return
+	}
+	deadline := time.Now().Add(2500 * time.Microsecond)
+	for {
+		a.captionMu.Lock()
+		if len(a.captionJobs) == 0 {
+			a.captionJobs = nil
+			a.captionScheduled = false
+			a.captionMu.Unlock()
+			return
+		}
+		job := a.captionJobs[0]
+		a.captionJobs[0] = spriteJob{}
+		a.captionJobs = a.captionJobs[1:]
+		more := len(a.captionJobs) > 0
+		if !more {
+			a.captionJobs = nil
+			a.captionScheduled = false
+		}
+		a.captionMu.Unlock()
+		job.sprite.bitmap.Store(renderCaptionSprite(job.text, job.w, job.h, job.color, job.prefs))
+		if !more {
+			return
+		}
+		if time.Now().After(deadline) {
+			a.scheduleCaptionDrain()
+			return
+		}
+	}
 }
 
 func videoContentRect(width, height, aspect float32, mode string) ui.Rect {
@@ -134,13 +214,16 @@ func captionColor(value uint32, choice string) s.Color {
 func captionSpan(text string, prefs library.Preferences, color s.Color) ui.Span {
 	return ui.Span{Text: text, Style: s.Of(s.Font(prefs.DanmakuFont), s.FontSize(float32(prefs.DanmakuSize)), s.FontWeight(s.Weight(prefs.DanmakuWeight)), s.TextColor(color))}
 }
+
+var captionOutlineOffsets = [8][2]float32{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-.7, -.7}, {.7, -.7}, {-.7, .7}, {.7, .7}}
+
 func paintCaption(p *ui.Painter, x, y float32, text string, color s.Color, prefs library.Preferences) {
 	opacity := float32(prefs.DanmakuOpacity / 100)
 	stroke := float32(prefs.DanmakuStroke)
 	if stroke > 0 {
 		ink := s.RGBA(8, 8, 12, .9*opacity)
 		outline := captionSpan(text, prefs, ink)
-		for _, offset := range [][2]float32{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-.7, -.7}, {.7, -.7}, {-.7, .7}, {.7, .7}} {
+		for _, offset := range captionOutlineOffsets {
 			p.RichText(x+offset[0]*stroke, y+offset[1]*stroke, 0, outline)
 		}
 	}
@@ -178,14 +261,15 @@ func (a *app) renderBarrage(width, height float32) {
 	if speed <= 0 {
 		speed = 1
 	}
+	style := spriteStyle(prefs)
 	active := a.captions[:0]
 	for _, item := range a.captions {
 		if captionX(item, now, area.W, speed)+item.Width >= 0 {
-			if item.Sprite == nil || item.Sprite.style != spriteStyle(prefs) {
+			if item.Sprite == nil || item.Sprite.style != style {
 				item.Width, item.Height = spanSize(captionSpan(item.Text, prefs, s.Hex("#ffffff")))
-				if item.NextSprite != nil && item.NextSprite.style == spriteStyle(prefs) && item.NextSprite.bitmap.Load() != nil {
+				if item.NextSprite != nil && item.NextSprite.style == style && item.NextSprite.bitmap.Load() != nil {
 					item.Sprite, item.NextSprite = item.NextSprite, nil
-				} else if a.preferencesDeadline.IsZero() && (item.NextSprite == nil || item.NextSprite.style != spriteStyle(prefs)) {
+				} else if a.preferencesDeadline.IsZero() && (item.NextSprite == nil || item.NextSprite.style != style) {
 					// 拖动滑块时即时绘字，停下后才生成最终字图，不积压每一帧的栅格化任务。
 					item.NextSprite = a.captionSprite(item.Text, item.Width, item.Height, captionColor(item.Color, prefs.DanmakuColor), prefs)
 				}
@@ -193,6 +277,7 @@ func (a *app) renderBarrage(width, height float32) {
 			active = append(active, item)
 		}
 	}
+	clear(a.captions[len(active):])
 	a.captions = active
 	top, bottom, gap := float32(prefs.DanmakuTop), float32(prefs.DanmakuBottom), float32(prefs.DanmakuGap)
 	_, lineHeight := spanSize(captionSpan("字Ag", prefs, s.Hex("#ffffff")))
@@ -253,6 +338,7 @@ func (a *app) renderBarrage(width, height float32) {
 	}
 	ui.Box().Key("native-danmaku").Style(s.Position(s.Absolute), s.Left(area.X), s.Top(area.Y), s.Width(area.W), s.Height(area.H), s.Overflow(s.Clip)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
 		moving := false
+		style := spriteStyle(prefs)
 		for _, item := range items {
 			x := captionX(item, p.Now(), r.W, speed)
 			if x+item.Width < 0 {
@@ -264,11 +350,17 @@ func (a *app) renderBarrage(width, height float32) {
 			}
 			moving = true
 			sprite := item.Sprite
-			if item.NextSprite != nil && item.NextSprite.style == spriteStyle(prefs) && item.NextSprite.bitmap.Load() != nil {
-				sprite = item.NextSprite
+			var bmp *ui.Bitmap
+			if item.NextSprite != nil && item.NextSprite.style == style {
+				if next := item.NextSprite.bitmap.Load(); next != nil {
+					sprite, bmp = item.NextSprite, next
+				}
 			}
-			if sprite != nil && sprite.style == spriteStyle(prefs) && sprite.bitmap.Load() != nil {
-				p.Image(sprite.bitmap.Load(), ui.Rect{X: r.X + x - 4, Y: r.Y + y - 4, W: sprite.width, H: sprite.height}, ui.Contain)
+			if bmp == nil && sprite != nil && sprite.style == style {
+				bmp = sprite.bitmap.Load()
+			}
+			if bmp != nil {
+				p.Image(bmp, ui.Rect{X: r.X + x - 4, Y: r.Y + y - 4, W: sprite.width, H: sprite.height}, ui.Contain)
 			} else {
 				p.Transform(ui.Translation(x, y).Around(0, 0), func() { paintCaption(p, r.X, r.Y, item.Text, captionColor(item.Color, prefs.DanmakuColor), prefs) })
 			}
@@ -293,7 +385,15 @@ func (a *app) queueCaptions(messages []platforms.ChatMessage) {
 		}
 	}
 }
-func (a *app) clearFlyingChat() { a.captions = nil; a.pendingCaptions = nil }
+func (a *app) clearFlyingChat() {
+	a.captions = nil
+	a.pendingCaptions = nil
+	a.captionMu.Lock()
+	clear(a.captionJobs)
+	a.captionJobs = a.captionJobs[:0]
+	clear(a.captionCache)
+	a.captionMu.Unlock()
+}
 
 func (a *app) updateCaptionPreferences(before, after library.Preferences) {
 	if a.roomPlaybackPreferences(before).Danmaku && !a.roomPlaybackPreferences(after).Danmaku {

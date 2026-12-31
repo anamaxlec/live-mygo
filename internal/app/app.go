@@ -114,7 +114,11 @@ type app struct {
 	iconSet, iconDark                                          bool
 	covers                                                     imageCacheState
 	emotes                                                     imageCacheState
-	captionQueue                                               chan spriteJob
+	captionMu                                                  sync.Mutex
+	captionJobs                                                []spriteJob
+	captionScheduled                                           bool
+	captionPost                                                func(func())
+	captionCache                                               map[captionCacheKey]*captionSprite
 	libraryRooms                                               map[string]platforms.Room
 	libraryRefresh                                             time.Time
 	libraryRefreshing                                          bool
@@ -938,6 +942,7 @@ func (a *app) quit() {
 	}
 	a.closeSystemPicture()
 	a.closing = true
+	a.clearFlyingChat()
 	a.closeMediaFoundationPreview()
 	if a.recordingTimer != nil {
 		a.recordingTimer.Stop()

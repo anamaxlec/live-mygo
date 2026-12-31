@@ -45,7 +45,11 @@ func (s *softwareSurface) renderSize() (int64, int64) { return s.width.Load(), s
 func (s *softwareSurface) mpvOptions() [][2]string    { return [][2]string{{"vo", "libmpv"}} }
 
 // SetFrameCallback 在每帧写入缓冲后调用；回调需可跨协程触发重绘。
-func (s *softwareSurface) SetFrameCallback(cb func()) { s.onFrame = cb }
+func (s *softwareSurface) SetFrameCallback(cb func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onFrame = cb
+}
 
 func (s *softwareSurface) notify() {
 	select {
@@ -161,10 +165,11 @@ func (s *softwareSurface) publish(pix []byte, w, h, stride int) {
 		s.free = append(s.free, s.latest)
 	}
 	s.latest, s.latestW, s.latestH, s.latestStride = pix, w, h, stride
+	cb := s.onFrame
 	s.mu.Unlock()
 	s.rendered.Add(1)
-	if s.onFrame != nil {
-		s.onFrame()
+	if cb != nil {
+		cb()
 	}
 }
 

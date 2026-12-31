@@ -486,7 +486,7 @@ func (a *app) chatView(width float32) {
 						if a.chatList.scroll == nil {
 							a.chatList.scroll = ui.NewScrollState()
 						}
-						list := ui.List(visible, func(m platforms.ChatMessage) uint64 { return m.ID }, func(m platforms.ChatMessage, _ ui.ListRow) { a.chatBubble(m, max(140, width-28)) })
+						list := ui.List(visible, func(m platforms.ChatMessage) uint64 { return m.ID }, func(m platforms.ChatMessage, _ ui.ListRow) { a.chatBubble(m, max(140, width-28), p) })
 						if a.chatList.FollowEnd {
 							list.FollowEnd().FollowAnimation(chatFollowAnimation)
 						}
@@ -546,9 +546,8 @@ func (a *app) chatEmptyView() {
 	})
 }
 
-func (a *app) chatBubble(msg platforms.ChatMessage, maxWidth float32) {
+func (a *app) chatBubble(msg platforms.ChatMessage, maxWidth float32, p palette) {
 	c := ui.Current()
-	p := colors(c.Theme())
 	prefs := library.Preferences{ChatSize: 13, ChatBadges: true}
 	if a.library != nil {
 		prefs = a.library.Preferences
@@ -602,7 +601,7 @@ func (a *app) chatBubble(msg platforms.ChatMessage, maxWidth float32) {
 			if fresh {
 				inner.Style(enter.attributes())
 			}
-			inner.Children(func() { a.chatBody(msg, font, maxWidth, true).ContextMenu(menu) })
+			inner.Children(func() { a.chatBody(msg, font, maxWidth, p, true).ContextMenu(menu) })
 		})
 		doubleClick(box, func() {
 			mygo.Clipboard.WriteText(msg.User + "：" + msg.Text)
@@ -628,7 +627,7 @@ func (a *app) chatBubble(msg platforms.ChatMessage, maxWidth float32) {
 			if kind {
 				ui.Textf("醒目留言  ¥%g", msg.Price).Style(s.FontSize(10), s.FontWeight(600), s.TextColor(p.accent))
 			}
-			a.chatBody(msg, font, max(120, maxWidth-22)).ContextMenu(menu)
+			a.chatBody(msg, font, max(120, maxWidth-22), p).ContextMenu(menu)
 		})
 		doubleClick(box, func() {
 			mygo.Clipboard.WriteText(msg.User + "：" + msg.Text)
@@ -637,8 +636,7 @@ func (a *app) chatBubble(msg platforms.ChatMessage, maxWidth float32) {
 	})
 }
 
-func (a *app) chatBody(msg platforms.ChatMessage, size, maxWidth float32, compact ...bool) ui.Element {
-	p := colors(ui.Current().Theme())
+func (a *app) chatBody(msg platforms.ChatMessage, size, maxWidth float32, p palette, compact ...bool) ui.Element {
 	build := func() ui.Element {
 		remaining := msg.Text
 		var spans []ui.Span

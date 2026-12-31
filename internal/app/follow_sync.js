@@ -180,6 +180,18 @@
                     return;
                 }
                 return r.text().then(function (t) {
+                    // 接口返回业务错误（如 B 站 -412 风控 / -101 未登录）时按失败处理，不推进页码。
+                    var failed = false;
+                    try {
+                        var body = JSON.parse(t);
+                        if (body && typeof body === "object" && !Array.isArray(body) &&
+                            typeof body.code === "number" && body.code !== 0) failed = true;
+                    } catch (e) {}
+                    if (failed) {
+                        st.fails++;
+                        if (st.inflight === next) st.inflight = 0;
+                        return;
+                    }
                     if (cap && typeof cap.ingest === "function") {
                         try { cap.ingest(url, t, "GET"); } catch (e) {}
                     }
@@ -218,6 +230,16 @@
             return;
         }
         const btn = nextButton();
+        if (!btn) {
+            // 找不到下一页按钮不等于已到末页（页面结构可能变化或仍在渲染），多等几轮再收敛。
+            st.misses = (st.misses || 0) + 1;
+            if (st.misses >= 4) {
+                st.done = true;
+                st.reason = "stale";
+            }
+            return;
+        }
+        st.misses = 0;
         if (disabled(btn)) {
             st.done = true;
             st.reason = "complete";

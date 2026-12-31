@@ -199,9 +199,14 @@ func (f *followImport) saveAutoLogin(a *app, cookies []accounts.Cookie) error {
 	return err
 }
 
-func (f *followImport) updateProgress(mutate func(*followProgress)) {
+func (f *followImport) updateProgress(run context.Context, mutate func(*followProgress)) {
 	f.post(func() {
 		if f.ctx != nil && f.ctx.Err() != nil {
+			return
+		}
+		// 本轮同步已被取消（点「先去勾选」/「重新同步」/关窗）时，丢弃已排队的旧进度回调，
+		// 避免把界面从预览或新轮次改回旧的同步状态。
+		if run != nil && run.Err() != nil {
 			return
 		}
 		mutate(&f.progress)
@@ -280,7 +285,7 @@ func (f *followImport) runAutoSync(a *app, ctx context.Context, phase followPhas
 				if saveErr != nil {
 					msg = "登录成功，但保存到本机失败：" + saveErr.Error()
 				}
-				f.updateProgress(func(p *followProgress) {
+				f.updateProgress(ctx, func(p *followProgress) {
 					p.Phase = followPhaseSyncing
 					p.LoggedIn = true
 					p.Message = msg
@@ -318,7 +323,7 @@ func (f *followImport) runAutoSync(a *app, ctx context.Context, phase followPhas
 				}
 				f.navigate(f.source.LoginURL())
 				phase = followPhaseLogin
-				f.updateProgress(func(p *followProgress) {
+				f.updateProgress(ctx, func(p *followProgress) {
 					p.Phase = followPhaseLogin
 					p.LoggedIn = false
 					p.Message = "登录已失效，请在窗口中重新登录"
@@ -332,7 +337,7 @@ func (f *followImport) runAutoSync(a *app, ctx context.Context, phase followPhas
 				}
 			case "ready":
 				read := snap.Read
-				f.updateProgress(func(p *followProgress) {
+				f.updateProgress(ctx, func(p *followProgress) {
 					f.add(read.Rooms)
 					p.Phase = followPhaseSyncing
 					p.LoggedIn = true

@@ -44,7 +44,8 @@ func (a *app) browseView() {
 			}
 			rooms = a.favoriteRooms()
 			if a.favoritesLiveOnly {
-				rooms = slices.DeleteFunc(rooms, func(r platforms.Room) bool { return !a.libraryRooms[roomKey(r)].Live })
+				// favoriteRooms 返回共享缓存，必须先拷贝再原地过滤，否则会破坏缓存。
+				rooms = slices.DeleteFunc(slices.Clone(rooms), func(r platforms.Room) bool { return !a.libraryRooms[roomKey(r)].Live })
 			}
 		}
 		if a.page == "history" {

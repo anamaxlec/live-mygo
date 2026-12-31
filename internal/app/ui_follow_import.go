@@ -203,6 +203,7 @@ func (f *followImport) clearRooms() {
 // startManual 切到独立的外部导入页（链接 / 网页文件）。
 func (f *followImport) startManual(a *app) {
 	f.stopClipboardWatch()
+	f.stopSyncRun()
 	f.progress.Phase = followPhaseManual
 	f.progress.Message = ""
 	f.manualHint = ""

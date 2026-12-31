@@ -156,8 +156,8 @@
         if (!totalPage && found.total && found.ps) totalPage = Math.ceil(found.total / found.ps);
         if (totalPage > 50) totalPage = 50;
         const prev = store.meta;
-        // 已有分页元信息时，不让缺少页码的附带请求覆盖它。
-        if (prev && prev.platform === p && prev.url && prev.totalPage > 1 && !page) return;
+        // 已有分页元信息时，不让缺少页码或缺少分页信息的响应（如 -412 风控/未登录错误体）覆盖它。
+        if (prev && prev.platform === p && prev.url && prev.totalPage > 1 && (!page || !totalPage)) return;
         store.meta = {
             platform: p,
             url: String(rawURL),
